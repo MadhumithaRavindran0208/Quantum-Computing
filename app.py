@@ -1,57 +1,18 @@
-"""
-Unified QuantumFlow Analytical Dashboard
-CIT – IBM Qiskit Fall Fest 2026
-Run via: streamlit run app.py
-"""
-
-import os
-import sys
-import threading
-import numpy as np
-import pandas as pd
-import networkx as nx
+"""QuantumFlow dashboard: streamlit run app.py"""
+import os, threading
+import numpy as np, pandas as pd, networkx as nx
 import plotly.graph_objects as go
 from plotly.colors import sample_colorscale
 import streamlit as st
-
-sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
-
-from quantumflow.network_model import (
-    NetworkTopology, make_topology, build_scenario, edge_key, path_edges
-)
+from quantumflow.network import build_scenario, make_topology, path_edges, edge_key
 from quantumflow.benchmark import run_instance, SOLVERS
 from quantumflow.qaoa import run_qaoa_ibm
 from quantumflow.metrics import evaluate
 
-# -----------------------------------------------------------------------------
-# Configuration and Styling
-# -----------------------------------------------------------------------------
-st.set_page_config(page_title="QuantumFlow | IBM Qiskit Rerouting", layout="wide", page_icon="⚛️")
+st.set_page_config(page_title="QuantumFlow", layout="wide")
+st.title("QuantumFlow: QAOA adaptive network rerouting")
+st.caption("Simulated (exact statevector) QAOA vs classical baselines. No quantum advantage is assumed.")
 
-st.markdown("""
-<style>
-    .metric-card {
-        background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
-        border: 1px solid #334155;
-        border-radius: 8px;
-        padding: 14px;
-        margin-bottom: 10px;
-    }
-    .metric-val { font-size: 22px; font-weight: 700; color: #38BDF8; }
-    .metric-lbl { font-size: 11px; text-transform: uppercase; color: #94A3B8; }
-    .qiskit-badge {
-        background: linear-gradient(90deg, #6929C4 0%, #1192E8 100%);
-        color: white; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;
-    }
-</style>
-""", unsafe_allow_html=True)
-
-st.title("⚛️ QuantumFlow: QAOA Adaptive Network Rerouting Engine")
-st.caption("CIT – IBM Qiskit Fall Fest 2026 | Unified Hybrid Quantum-Classical Platform. Exact Statevector & Finite-Shot Simulation.")
-
-# -----------------------------------------------------------------------------
-# Sidebar Configuration
-# -----------------------------------------------------------------------------
 with st.sidebar:
     scen = st.selectbox("Scenario", ["normal", "surge", "failure", "multi_failure"])
     n_flows = st.slider("Flows", 2, 5, 4)
@@ -124,36 +85,33 @@ if ibm_btn:
         except Exception as exc:
             st.error(f"IBM Quantum run failed: {exc}")
 
-if run_btn:
-    with st.spinner("Executing QAOA and Classical Baselines..."):
-        sc = build_scenario(scen, seed=int(seed), n_flows=n_flows)
-        rows, artifacts = execute_with_expanded_stack(
-            run_instance,
-            sc,
-            k_paths,
-            reps,
-            int(seed),
-            maxiter,
-            restarts,
-            backend_key,
-            shots
-        )
-        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc)
-    st.success("Optimization and comparative evaluation completed!")
+def topo_fig(G0, G, flows, plan, failed):
+    pos = nx.circular_layout(G0)
+    load = {edge_key(*e): 0.0 for e in G0.edges}
+    for (_, _, d), p in zip(flows, plan):
+        for e in path_edges(p):
+            load[e] += d
+    fig = go.Figure()
+    for u, v in G0.edges:
+        e = edge_key(u, v); down = e in failed
+        ut = 0 if down else load[e] / G0.edges[e]["cap"]
+        col = "#888" if down else sample_colorscale("RdYlGn_r", [min(ut, 1.0)])[0]
+        fig.add_trace(go.Scatter(x=[pos[u][0], pos[v][0]], y=[pos[u][1], pos[v][1]], mode="lines",
+                      line=dict(color=col, width=2 + 6 * min(ut, 1.2), dash="dot" if down else "solid"),
+                      hoverinfo="text", text=f"{e}: " + ("FAILED" if down else f"util {ut:.0%}, load {load[e]:.1f}/{G0.edges[e]['cap']}"),
+                      showlegend=False))
+    fig.add_trace(go.Scatter(x=[pos[n][0] for n in G0], y=[pos[n][1] for n in G0], mode="markers+text",
+                  text=[str(n) for n in G0], textposition="middle center", marker=dict(size=28, color="#1f77b4"),
+                  textfont=dict(color="white"), showlegend=False, hoverinfo="skip"))
+    fig.update_layout(height=480, margin=dict(l=0, r=0, t=10, b=0), xaxis_visible=False, yaxis_visible=False)
+    return fig
 
-
-# -----------------------------------------------------------------------------
-# Main Visual Tabs
-# -----------------------------------------------------------------------------
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🌐 Topology & Rerouting",
-    "📊 Scientific Metrics",
-    "⚛️ QAOA Quantum Internals",
-    "📁 Saved Benchmark Data",
-    "📜 Mathematical Formulation"
-])
-
+tab1, tab2, tab3, tab4 = st.tabs(["Topology & rerouting", "Metrics", "QAOA internals", "Saved benchmark"])
 if "rows" not in st.session_state:
+    with tab1: st.info("Choose settings in the sidebar and press **Run all solvers**.")
+else:
+    rows, art, sc = st.session_state["rows"], st.session_state["art"], st.session_state["sc"]
+    df = pd.DataFrame(rows).set_index("solver")
     with tab1:
         solver_choices = list(art["plans"].keys())
         solver = st.radio("Show routing plan of", solver_choices, horizontal=True, index=len(solver_choices) - 1)
@@ -166,29 +124,12 @@ if "rows" not in st.session_state:
             st.dataframe(pd.DataFrame([dict(flow=i, src=s, dst=t, demand=d, path=" → ".join(map(str, p)))
                          for i, ((s, t, d), p) in enumerate(zip(sc["flows"], plan))]), hide_index=True)
     with tab2:
-        st.subheader("Rigorous Multi-Metric Evaluation")
-        metric_cols = ["avg_latency", "worst_latency", "max_util", "mean_util", "util_variance", "total_cost", "overloaded_links", "feasible", "time_s"]
-        display_df = df[metric_cols].copy()
-        display_df["max_util"] = display_df["max_util"].apply(lambda v: f"{v*100:.1f}%" if pd.notnull(v) else "N/A")
-        display_df["mean_util"] = display_df["mean_util"].apply(lambda v: f"{v*100:.1f}%" if pd.notnull(v) else "N/A")
-        st.dataframe(display_df, use_container_width=True)
-
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("#### Total Routing Cost by Solver")
-            st.plotly_chart(go.Figure(go.Bar(
-                x=df.index, y=df["total_cost"],
-                marker_color=["#EF4444", "#F59E0B", "#10B981", "#6366F1", "#A855F7"]
-            )).update_layout(height=340, plot_bgcolor="#0B132B", paper_bgcolor="#0B132B", font=dict(color="#CBD5E1")), use_container_width=True)
-
-        with c2:
-            st.markdown("#### Peak Link Utilization (%)")
-            st.plotly_chart(go.Figure(go.Bar(
-                x=df.index, y=df["max_util"] * 100.0,
-                marker_color="#38BDF8"
-            )).update_layout(height=340, plot_bgcolor="#0B132B", paper_bgcolor="#0B132B", font=dict(color="#CBD5E1")), use_container_width=True)
-
-    # TAB 3: QAOA Quantum Internals
+        cols = ["avg_latency", "worst_latency", "max_util", "mean_util", "util_variance", "total_cost",
+                "overloaded_links", "feasible", "time_s"]
+        st.dataframe(df[cols].round(4))
+        m = st.selectbox("Chart metric", cols[:6], index=5)
+        st.plotly_chart(go.Figure(go.Bar(x=df.index, y=df[m])), width="stretch")
+        st.caption("QAOA time_s = optimisation + simulation (all restarts); classical times are near zero at this size.")
     with tab3:
         qa = art["qaoa"]; r = df.loc["QAOA"]
         c = st.columns(4)
