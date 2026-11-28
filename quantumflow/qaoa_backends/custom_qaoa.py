@@ -185,5 +185,6 @@ class CustomQAOABackend(BaseQAOABackend):
             seed=seed,
             probabilities=probs,
             all_energies=all_energies,
-            circuit=optimal_qc
+            circuit=optimal_qc,
+            optimal_theta=best_res.x[reps:].tolist() + best_res.x[:reps].tolist(),
         )

@@ -4,11 +4,12 @@ Stage 6 & Visualisation: Network topology graph, link congestion heatmaps,
 flow path overlays, QAOA convergence curves, and comparative metric charts.
 """
 
-from typing import Dict, List, Tuple, Optional, Any
+from typing import Dict, List, Tuple, Optional, Any, Union
 import plotly.graph_objects as go
 import plotly.express as px
 import numpy as np
-from quantumflow.network_model import NetworkTopology, Link
+import networkx as nx
+from quantumflow.network_model import NetworkTopology, Link, edge_key
 from quantumflow.candidate_paths import PathCandidate
 from quantumflow.evaluator import BenchmarkResult, SolutionMetrics
 
@@ -26,33 +27,86 @@ FLOW_COLORS = [
 ]
 
 
+def _to_network_topology(topology: Union[NetworkTopology, nx.Graph], failed_links: Optional[List[Tuple[int, int]]] = None) -> NetworkTopology:
+    """Convert an arbitrary NetworkX graph into a NetworkTopology instance if needed."""
+    if isinstance(topology, NetworkTopology):
+        sim_topo = topology.clone()
+    else:
+        sim_topo = NetworkTopology(name="QuantumFlow Network")
+        pos_map = nx.circular_layout(topology)
+        for nid in topology.nodes:
+            p = pos_map[nid]
+            sim_topo.add_node(int(nid), name=f"R{nid}", pos=(float(p[0]), float(p[1])))
+        for u, v, data in topology.edges(data=True):
+            cap = float(data.get("cap", data.get("capacity", 50.0)))
+            lat = float(data.get("lat", data.get("latency", 5.0)))
+            sim_topo.add_link(int(u), int(v), capacity=cap, latency=lat)
+    if failed_links:
+        for u, v in failed_links:
+            link = sim_topo.get_link(u, v)
+            if link:
+                link.active = False
+            else:
+                # Re-add failed link visually as inactive if it was already removed from G
+                sim_topo.add_link(int(u), int(v), capacity=0.0, latency=0.0)
+                added = sim_topo.get_link(int(u), int(v))
+                if added:
+                    added.active = False
+    return sim_topo
+
+
 def plot_network_topology(
-    topology: NetworkTopology,
-    routes: Optional[Dict[int, PathCandidate]] = None,
+    topology: Union[NetworkTopology, nx.Graph],
+    routes: Optional[Union[Dict[int, PathCandidate], List[List[int]]]] = None,
     title: Optional[str] = None,
-    height: int = 580
+    height: int = 580,
+    flows: Optional[List[Any]] = None,
+    failed_links: Optional[List[Tuple[int, int]]] = None
 ) -> go.Figure:
     """
     Generate an interactive Plotly graph of the network topology displaying
     nodes, link capacities, dynamic loads, congestion status, and active flow paths.
     """
     fig = go.Figure()
+    sim_topo = _to_network_topology(topology, failed_links=failed_links)
 
-    # Determine link loads if routes are given
-    sim_topo = topology.clone()
+    # Normalize routes into {flow_id: (nodes_list, demand, path_latency)}
+    normalized_routes: Optional[Dict[int, Tuple[List[int], float, float]]] = None
     if routes is not None:
-        flow_path_nodes = {f_id: cand.nodes for f_id, cand in routes.items()}
-        # Approximate flow demands if not provided: equal 20M or from path
+        normalized_routes = {}
+        if isinstance(routes, dict):
+            for idx, (f_id, cand) in enumerate(routes.items()):
+                demand = 22.0
+                if flows and idx < len(flows):
+                    fl = flows[idx]
+                    demand = float(fl[2] if isinstance(fl, tuple) else fl.demand)
+                nodes = cand.nodes if hasattr(cand, "nodes") else list(cand)
+                plat = cand.total_latency if hasattr(cand, "total_latency") else sum(
+                    (sim_topo.get_link(nodes[i], nodes[i + 1]).latency if sim_topo.get_link(nodes[i], nodes[i + 1]) else 0.0)
+                    for i in range(len(nodes) - 1)
+                )
+                normalized_routes[f_id] = (nodes, demand, plat)
+        else:
+            for idx, path_nodes in enumerate(routes):
+                demand = 1.0
+                if flows and idx < len(flows):
+                    fl = flows[idx]
+                    demand = float(fl[2] if isinstance(fl, tuple) else fl.demand)
+                plat = sum(
+                    (sim_topo.get_link(path_nodes[i], path_nodes[i + 1]).latency if sim_topo.get_link(path_nodes[i], path_nodes[i + 1]) else 0.0)
+                    for i in range(len(path_nodes) - 1)
+                )
+                normalized_routes[idx] = (list(path_nodes), demand, plat)
+
         sim_topo.reset_loads()
-        for f_id, cand in routes.items():
-            for i in range(len(cand.nodes) - 1):
-                u, v = cand.nodes[i], cand.nodes[i + 1]
-                link = sim_topo.get_link(u, v)
+        for f_id, (nodes, demand, _) in normalized_routes.items():
+            for i in range(len(nodes) - 1):
+                link = sim_topo.get_link(nodes[i], nodes[i + 1])
                 if link and link.active:
-                    link.load += 22.0  # nominal default load
+                    link.load += demand
 
     # 1. Draw Inactive / Failed Links first (dashed red/grey)
-    for edge_key, link in sim_topo.links.items():
+    for ekey, link in sim_topo.links.items():
         if not link.active:
             u_node = sim_topo.nodes[link.u]
             v_node = sim_topo.nodes[link.v]
@@ -60,14 +114,14 @@ def plot_network_topology(
                 x=[u_node.pos[0], v_node.pos[0]],
                 y=[u_node.pos[1], v_node.pos[1]],
                 mode="lines",
-                line=dict(color="#FF3333", width=3, dash="dot"),
+                line=dict(color="#FF3333", width=3.5, dash="dot"),
                 hoverinfo="text",
                 hovertext=f"FAILED LINK: R{link.u} - R{link.v}<br>Capacity: 0 (Severed)<br>Status: INACTIVE",
                 showlegend=False
             ))
 
     # 2. Draw Operational Links (colored by utilization)
-    for edge_key, link in sim_topo.links.items():
+    for ekey, link in sim_topo.links.items():
         if link.active:
             u_node = sim_topo.nodes[link.u]
             v_node = sim_topo.nodes[link.v]
@@ -90,8 +144,8 @@ def plot_network_topology(
 
             hover_text = (
                 f"Link: R{link.u} - R{link.v}<br>"
-                f"Capacity: {link.capacity:.1f} Mbps<br>"
-                f"Load: {link.load:.1f} Mbps<br>"
+                f"Capacity: {link.capacity:.1f} units<br>"
+                f"Load: {link.load:.1f} units<br>"
                 f"Utilization: {util_pct:.1f}%<br>"
                 f"Base Latency: {link.latency:.1f} ms"
             )
@@ -107,27 +161,27 @@ def plot_network_topology(
             ))
 
     # 3. Draw Overlaid Flow Paths if routes provided
-    if routes is not None:
-        for idx, (f_id, cand) in enumerate(routes.items()):
+    if normalized_routes is not None:
+        for idx, (f_id, (nodes, demand, plat)) in enumerate(normalized_routes.items()):
             color = FLOW_COLORS[idx % len(FLOW_COLORS)]
-            xs = [sim_topo.nodes[n].pos[0] for n in cand.nodes]
-            ys = [sim_topo.nodes[n].pos[1] for n in cand.nodes]
+            xs = [sim_topo.nodes[n].pos[0] for n in nodes]
+            ys = [sim_topo.nodes[n].pos[1] for n in nodes]
 
             # Slight offset for multi-flow clarity
-            offset = (idx - len(routes) / 2.0) * 0.03
+            offset = (idx - len(normalized_routes) / 2.0) * 0.025
             xs_off = [x + offset for x in xs]
             ys_off = [y + offset for y in ys]
 
-            path_str = "->".join(f"R{n}" for n in cand.nodes)
+            path_str = "->".join(f"R{n}" for n in nodes)
             fig.add_trace(go.Scatter(
                 x=xs_off,
                 y=ys_off,
                 mode="lines+markers",
-                line=dict(color=color, width=3.5, dash="dash"),
-                marker=dict(size=7, color=color),
-                name=f"Flow {f_id}: [{path_str}] ({cand.total_latency:.1f}ms)",
+                line=dict(color=color, width=3.0, dash="dash"),
+                marker=dict(size=6, color=color),
+                name=f"Flow {f_id + 1}: [{path_str}] (d={demand:.1f}, {plat:.1f}ms)",
                 hoverinfo="text",
-                hovertext=f"Flow {f_id} Route<br>Path: {path_str}<br>Latency: {cand.total_latency:.1f} ms"
+                hovertext=f"Flow {f_id + 1} Route<br>Path: {path_str}<br>Demand: {demand:.1f}<br>Latency: {plat:.1f} ms"
             ))
 
     # 4. Draw Nodes (Routers)
@@ -153,10 +207,10 @@ def plot_network_topology(
         name="Routers"
     ))
 
-    chart_title = title if title else f"{topology.name} Topology"
+    chart_title = title if title else f"{sim_topo.name} Topology"
     fig.update_layout(
         title=dict(text=chart_title, font=dict(size=16, color="#E2E8F0")),
-        showlegend=True if routes is not None else False,
+        showlegend=True if normalized_routes is not None else False,
         legend=dict(
             orientation="h",
             yanchor="bottom",
@@ -317,9 +371,14 @@ def plot_radar_comparison(benchmark: BenchmarkResult) -> go.Figure:
     fig = go.Figure()
 
     colors = {
+        "Dijkstra": "#EF4444",
         "Dijkstra (Shortest Path)": "#EF4444",
+        "Greedy": "#F59E0B",
         "Congestion-Aware Heuristic": "#F59E0B",
+        "MILP": "#10B981",
         "MILP (Exact Optimum)": "#10B981",
+        "Exact (QUBO brute force)": "#6366F1",
+        "QAOA": "#A855F7",
     }
 
     for algo_name, m in benchmark.metrics.items():

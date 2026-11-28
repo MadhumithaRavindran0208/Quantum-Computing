@@ -3,7 +3,9 @@
 
 [![Python 3.10–3.14](https://img.shields.io/badge/python-3.10--3.14-blue.svg)](https://www.python.org/)
 [![IBM Qiskit](https://img.shields.io/badge/qiskit-2.x-6929C4.svg)](https://qiskit.org/)
-[![Tests Passing](https://img.shields.io/badge/pytest-32%20passed-10B981.svg)]()
+[![IBM Quantum Runtime](https://img.shields.io/badge/IBM%20Runtime-SamplerV2-052FAD.svg)](https://cloud.ibm.com/quantum)
+[![qBraid Ready](https://img.shields.io/badge/qBraid-Cloud%20QPU-00C49F.svg)](https://qbraid.com/)
+[![Tests Passing](https://img.shields.io/badge/pytest-47%20passed-10B981.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ---
@@ -14,7 +16,42 @@ Modern communication networks operate under dynamic traffic fluctuations, locali
 
 **QuantumFlow** is a unified, reproducible, hybrid quantum-classical optimization platform designed to solve coupled multi-flow network routing challenges using the **Quantum Approximate Optimisation Algorithm (QAOA)** and **IBM Qiskit**.
 
-This platform unifies the advanced topological modeling and interactive dashboard from the **ZIP implementation** with the rigorous reproducibility, Qiskit `QAOAAnsatz`, multi-start COBYLA, and multi-seed benchmarking framework from the **GitHub repository** .
+This platform unifies the advanced topological modeling and interactive dashboard from the **ZIP implementation** with the rigorous reproducibility, Qiskit `QAOAAnsatz`, multi-start COBYLA, and multi-seed benchmarking framework from the **GitHub repository** (`MadhumithaRavindran0208/Quantum-Computing`), enhanced with real IBM Quantum Runtime hardware execution, qBraid cloud access, and NISQ hardware noise emulation.
+
+---
+
+## 🏗️ Two-Tier Architecture & Module Organization
+
+QuantumFlow features a clean **Two-Tier Architecture** that clearly separates high-level public facades and evaluation scripts from the underlying object-oriented execution engine:
+
+### Tier 1: Public Facades & Quick Entrypoints (Functional API)
+Designed for concise interactive research, the step-by-step Jupyter evaluation notebook, and automated cloud runs:
+- **`network.py`**: Functional network topology (`make_topology`), dynamic flow generator (`make_flows`), candidate path generator (`candidate_paths`), and scenario builder (`build_scenario`).
+- **`qubo.py`**: Concise QUBO matrix formulation (`build_qubo`), state energies (`energies`), decoder (`decode`), and `Qubo` dataclass.
+- **`qaoa.py`**: High-level QAOA runner (`run_qaoa`), depolarizing noise channel emulator, and cloud hardware interfaces (`run_qaoa_ibm`, `run_qaoa_qbraid`).
+- **`metrics.py`**: Functional evaluator scoring routing plans using the standard physical link delay model $l_e \cdot (1 + U_e/C_e)$, load variance, and overload penalties.
+- **`run_benchmark.py`**: Top-level CLI benchmark suite with multi-seed flags and automated CSV generation.
+- **`run_ibm.py`**: CLI submission script for real IBM Quantum hardware (Qiskit Runtime SamplerV2).
+- **`run_qbraid.py`**: CLI submission script for qBraid devices (cloud QPU and simulators).
+- **`QuantumFlow_Demo.ipynb`**: Complete end-to-end interactive evaluation notebook.
+
+### Tier 2: Deep Core Implementation Engines (Extensible Framework)
+The underlying computational infrastructure powering multi-topology simulations and exact proofs:
+- **`network_model.py`**: Full object-oriented graph modeling engine with `NetworkTopology`, `Node`, `Link`, 5 topology presets (Mesh, Diamond, NSFNet, Ring, Grid), dynamic link failures, and telemetry link weights.
+- **`qubo_builder.py`**: Extended QUBO compilation engine (`QUBOBuilder` class), sensitivity parameter sweeps ($\lambda_1, \lambda_2, \mu$), and path-edge incidence indexing.
+- **`ising.py`**: Dedicated Hamiltonian mapping verifying $x_i = \frac{I - Z_i}{2}$ against Qiskit Optimization `to_ising()` with $\langle x | H_C | x \rangle = E_{\text{QUBO}}(x)$ to $10^{-8}$ precision.
+- **`qaoa_backends/`**: Modular pluggable backend hierarchy (`BaseQAOABackend`, `CustomQAOABackend` with explicit gates, `QiskitAnsatzBackend` with transpiled `QAOAAnsatz`).
+- **`qaoa_solver.py`**: Backwards-compatible class wrapper preserving legacy `QAOASolver` API.
+- **`simulation.py`**: High-performance statevector simulator and finite-shot sampler that strictly preserves shot multiplicity and models NISQ depolarizing noise.
+- **`baselines.py`**: Dijkstra, Congestion-Aware Greedy, exact SciPy HiGHS MILP, and brute-force QUBO solvers.
+- **`evaluator.py`**: Comprehensive network evaluator (`RoutingEvaluator` and `SolutionMetrics`).
+- **`benchmark.py`**: Internal benchmark testing harness function (`run_instance()`).
+- **`hardware_interface.py`**: Secure IBM Quantum execution manager with zero-token-leakage.
+- **`reproducibility.py`**: Centralized `np.random.SeedSequence` multi-subsystem RNG manager.
+- **`visualizer.py`**: Interactive Plotly figure generators.
+
+> [!NOTE]
+> **Harness Distinction:** `run_benchmark.py` is the CLI command-line application that accepts command-line arguments and outputs CSV tables. In contrast, `quantumflow/benchmark.py` is the internal Python library module exposing `run_instance()` to evaluate all 5 solvers under identical scenarios.
 
 ---
 
@@ -22,71 +59,17 @@ This platform unifies the advanced topological modeling and interactive dashboar
 
 | Engineering Dimension | Source A (ZIP Archive) | Source B (GitHub Repository) | QuantumFlow Unified Platform |
 | :--- | :--- | :--- | :--- |
-| **Network Topologies** | NSFNet, Diamond, Ring, Grid | Fixed 8-Router Mesh with Chords | **All 5 Topologies Supported** |
+| **Network Topologies** | NSFNet, Diamond, Ring, Grid | Fixed 8-Router Mesh with Chords | **All 5 Topologies Supported + Telemetry Weights** |
 | **Failure Simulation** | Manual link severing & restore | Automated busiest-link severance | **Both Manual & Automated Shortest-Path Bottleneck Severance** |
 | **Reproducibility** | Configurable seed | Seeded `Random` & `default_rng` | **Centralized `SeedSequence` Decoupled Multi-RNG System** |
 | **QUBO Formulation** | Modular `QUBOBuilder` class | Compact upper-triangular matrix | **Reconciled Slack-Free QUBO with Pairwise Overload & Congestion** |
 | **Ising Conversion** | Custom Pauli mapping | `QuadraticProgram.to_ising()` | **Dual Mapping with Automatic `<x\|H_C\|x> == E(x)` Verification** |
 | **QAOA Backends** | Custom `QuantumCircuit` | Qiskit `QAOAAnsatz` | **Selectable Dual Backends (`custom` & `ansatz`)** |
 | **Optimization** | Single-start COBYLA/SLSQP | Multi-start restarts (3x) | **Multi-Start Restarts + COBYLA / SLSQP / Nelder-Mead** |
-| **Simulation** | Exact Statevector | Statevector diagonal product | **Exact Statevector + Finite-Shot Sampling Engine** |
+| **Simulation** | Exact Statevector | Statevector diagonal product | **Exact Statevector + Finite-Shot + NISQ Noise Emulation** |
 | **Baselines** | Dijkstra, Heuristic, MILP | Dijkstra, Greedy, MILP, Brute-Force | **Dijkstra, Greedy, HiGHS MILP, Exact QUBO Brute-Force** |
-| **User Interface** | Detailed Streamlit/Plotly dashboard | Minimal Streamlit dashboard | **Unified Analytical Dashboard with Topology, Internals & Saved Data** |
-
----
-
-## 🏗️ System Architecture
-
-```mermaid
-flowchart TD
-    subgraph Reproducibility["1. Centralized Reproducibility Engine"]
-        SeedSeq["Master SeedSequence"] --> RNG1["Topology RNG"]
-        SeedSeq --> RNG2["Traffic Demand RNG"]
-        SeedSeq --> RNG3["Failure Injection RNG"]
-        SeedSeq --> RNG4["QAOA Parameter RNG"]
-        SeedSeq --> RNG5["Shot Sampling RNG"]
-    end
-
-    subgraph Modeling["2. Classical Network & Path Generation"]
-        Topos["Topologies (8-Router Mesh, Diamond, NSFNet, Ring, Grid)"]
-        FlowGen["Multi-Commodity Traffic Demands"]
-        KPaths["k-Shortest Loop-Free Candidate Paths P_f"]
-        Topos --> KPaths
-        FlowGen --> KPaths
-    end
-
-    subgraph Formulation["3. Slack-Free QUBO & Dedicated Ising Module"]
-        QUBOModel["QUBO Energy E(x)\n• Latency w_i\n• One-Hot λ₁\n• Quadratic Congestion μ\n• Pairwise Overload λ₂"]
-        IsingModel["Ising Cost Hamiltonian H_C\n(SparsePauliOp, validated to 1e-8 tolerance)"]
-        KPaths --> QUBOModel --> IsingModel
-    end
-
-    subgraph Quantum["4. Dual QAOA Optimization Backends"]
-        AnsatzA["Backend A: Custom Parameterized QAOA\n(RZ / RZZ / RX Gates, COBYLA / SLSQP)"]
-        AnsatzB["Backend B: Qiskit QAOAAnsatz\n(Transpiled Basis Gates, Multi-Start Restarts)"]
-        IsingModel --> AnsatzA
-        IsingModel --> AnsatzB
-    end
-
-    subgraph Execution["5. Simulation & Telemetry"]
-        Sim["Statevector Expectation + Finite-Shot Sampling\n(Preserves Repeated Shot Outcomes)"]
-        AnsatzA --> Sim
-        AnsatzB --> Sim
-    end
-
-    subgraph Benchmarking["6. Classical Baselines & Common Evaluator"]
-        Dijkstra["Dijkstra Shortest Path"]
-        Greedy["Congestion-Aware Greedy"]
-        MILP["Exact SciPy HiGHS MILP"]
-        BruteForce["Exact QUBO Brute Force"]
-        CommonEval["Common Network Evaluator\n(Physical Delay, Overload Count, Variance, Cost)"]
-        Sim --> CommonEval
-        Dijkstra --> CommonEval
-        Greedy --> CommonEval
-        MILP --> CommonEval
-        BruteForce --> CommonEval
-    end
-```
+| **Cloud Execution** | Local only | Cloud experimental branch | **Real IBM Quantum (SamplerV2) & qBraid Cloud Integration** |
+| **User Interface** | Detailed Streamlit/Plotly dashboard | Minimal Streamlit dashboard | **Unified Analytical Dashboard + IBM Cloud QPU Expander** |
 
 ---
 
@@ -112,155 +95,161 @@ $$H_C = \sum_{i=0}^{N-1} h_i Z_i + \sum_{i < j} J_{ij} Z_i Z_j + E_{\text{offset
 
 Satisfying $\langle x | H_C | x \rangle = E_{\text{QUBO}}(x)$ across all computational basis states within numerical precision $< 10^{-8}$.
 
----
-
-## 📊 Empirical Benchmark Results
-
-### 1. Scenario Benchmark (8-Router Mesh, 3 Flows, 2 Seeds Averaged)
-```
-========================================================================================================
-scenario      solver                   avg_latency  worst_latency  max_util  util_variance  total_cost  time_s
---------------------------------------------------------------------------------------------------------
-normal        Dijkstra                       3.738          4.900     0.438          0.008       1.211   0.000
-              Greedy                         3.738          4.900     0.438          0.008       1.211   0.000
-              MILP                           3.738          4.900     0.438          0.008       1.211   0.004
-              Exact (QUBO brute force)       3.738          4.900     0.438          0.008       1.211   0.000
-              QAOA                           3.738          4.900     0.438          0.008       1.211   0.271
---------------------------------------------------------------------------------------------------------
-failure       Dijkstra                       7.300         12.688     0.750          0.043       2.229   0.000
-              Greedy                         7.300         12.688     0.750          0.043       2.229   0.000
-              MILP                           7.046         12.675     0.562          0.015       2.208   0.003
-              Exact (QUBO brute force)       7.046         12.675     0.562          0.015       2.208   0.000
-              QAOA                           7.046         12.675     0.562          0.015       2.208   0.133
---------------------------------------------------------------------------------------------------------
-multi_failure Dijkstra                      11.379         15.358     0.975          0.075       3.802   0.000
-              Greedy                        10.585         14.225     0.975          0.068       3.534   0.000
-              MILP                          10.585         14.225     0.975          0.068       3.534   0.003
-              Exact (QUBO brute force)      10.585         14.225     0.975          0.068       3.534   0.000
-              QAOA                          10.585         14.225     0.975          0.068       3.534   0.155
-========================================================================================================
-```
-*Key Finding:* Under physical link disruptions (`failure` and `multi_failure`), Dijkstra suffered high latency (11.38 ms) and congestion. Both MILP, Exact Brute Force, and QAOA successfully rerouted traffic, reducing average delay to 10.58 ms and lowering total cost by 7.1%.
-
-### 2. Qubit and Flow Scaling Telemetry (`results/scaling.csv`)
-```
-========================================================================================================
-Flows  Qubits  Circuit Depth  2-Qubit Gates  Energy Evaluations  Time (s)  Valid Shot %  P(Ground)  Gap
---------------------------------------------------------------------------------------------------------
-3         9.0           71.0           84.0               216.5     2.13s        55.13%     0.0568 0.24
-4        12.0           87.5          134.0               221.0     4.63s        48.56%     0.0192 0.53
-5        15.0          107.0          212.0               240.0    39.63s        36.23%     0.0102 0.27
-========================================================================================================
-```
+### 3. NISQ Noise Channel & Approximation Ratio
+Under physical depolarizing noise channels (inspired by space network research):
+$$p_{\text{noisy}}(x) = (1 - \lambda) p(x) + \frac{\lambda}{2^n}$$
+QuantumFlow tracks the approximation ratio:
+$$\alpha = \frac{E_{\text{worst}} - \langle H \rangle}{E_{\text{worst}} - E_{\min}}$$
+to study noise-induced objective degradation under NISQ constraints.
 
 ---
 
-## 🚀 Installation & Quickstart
+## 🚀 Quick Start & Execution
 
-### 1. Prerequisites
-- Python 3.10, 3.11, 3.12, 3.13, or 3.14
-- Git
+### 1. Installation
+QuantumFlow is tested and compatible with **Python 3.10 through 3.14**:
 
-### 2. Setup
 ```bash
-git clone https://github.com/your-org/QuantumFlow.git
+git clone https://github.com/MadhumithaRavindran0208/Quantum-Computing.git
 cd QuantumFlow
 pip install -r requirements.txt
 ```
 
-### 3. Run Comprehensive Test Suite (32 Tests, 100% Pass)
-```bash
-# Windows
-$env:PYTHONPATH="."
-pytest tests/ -v
+### 2. Interactive Analytical Dashboard
+Launch the interactive Streamlit dashboard:
+- **Windows:** Double-click `launch_dashboard.bat` or run:
+  ```powershell
+  .\launch_dashboard.bat
+  ```
+- **Linux / macOS:**
+  ```bash
+  chmod +x launch_dashboard.sh
+  ./launch_dashboard.sh
+  ```
 
-# Linux / macOS
-export PYTHONPATH="."
-pytest tests/ -v
+### 3. Headless Benchmark Suite
+Run the comparative benchmarks across Dijkstra, Greedy, HiGHS MILP, Brute-Force, and QAOA:
+- **Windows:** Double-click `run_benchmark.bat` or run:
+  ```powershell
+  python run_benchmark.py --scenario all --seeds 5 --flows 3 --k 3 --reps 2 --maxiter 100
+  ```
+- **Linux / macOS:**
+  ```bash
+  chmod +x run_benchmark.sh
+  ./run_benchmark.sh
+  ```
+
+### 4. Interactive Jupyter Evaluation Notebook
+Run the step-by-step notebook:
+```bash
+jupyter notebook QuantumFlow_Demo.ipynb
 ```
 
-### 4. Execute Automated CLI Benchmarks
+### 5. Real Quantum Hardware Execution (IBM Quantum & qBraid)
+To sample the optimized QAOA circuit on real IBM Quantum QPUs:
 ```bash
-# Run multi-seed benchmark across all 4 scenarios
-python run_benchmark.py --seeds 3 --flows 4 --k 3 --reps 2
-
-# Run with scaling sweep enabled
-python run_benchmark.py --seeds 2 --flows 3 --scaling
+python run_ibm.py --scenario normal --flows 3 --k 3 --token YOUR_IBM_TOKEN
+```
+Or set the environment variable:
+```bash
+set IBM_QUANTUM_TOKEN=YOUR_IBM_TOKEN
+python run_ibm.py --scenario failure
 ```
 
-### 5. Launch Interactive Analytical Dashboard
+To run on qBraid cloud QPUs or simulators:
 ```bash
-# Windows (via batch launcher or terminal)
-launch_dashboard.bat
-# or
-streamlit run app.py
-
-# Linux / macOS (via shell launcher or terminal)
-chmod +x launch_dashboard.sh run_benchmark.sh
-./launch_dashboard.sh
+python run_qbraid.py --scenario normal --flows 3 --k 3 --device qbraid:qbraid:sim:qir-sv --api-key YOUR_QBRAID_KEY
 ```
 
 ---
 
-## 📂 Repository File Structure
+## 📂 Repository Structure
 
 ```
-QuantumFlow/
-├── quantumflow/
+quantumflow/
+├── app.py                          # Unified Streamlit Analytical Dashboard with IBM Cloud Expander
+├── run_benchmark.py                # CLI benchmark runner with multi-seed argument parsing
+├── run_ibm.py                      # CLI runner for IBM Quantum Runtime (SamplerV2)
+├── run_qbraid.py                   # CLI runner for qBraid cloud QPUs & simulators
+├── scaling_sweep.py                # Problem scaling sweep tool (qubit count vs depth)
+├── QuantumFlow_Demo.ipynb          # Step-by-step interactive Jupyter / Colab demo notebook
+├── launch_dashboard.bat            # Windows dashboard launcher (with dependency check)
+├── launch_dashboard.sh             # Linux/macOS dashboard launcher (with dependency check)
+├── run_benchmark.bat               # Windows benchmark runner (with dependency check)
+├── run_benchmark.sh                # Linux/macOS benchmark runner (with dependency check)
+├── requirements.txt                # Version-pinned, cross-platform dependencies
+├── .gitignore                      # Git ignore file excluding __pycache__, .pytest_cache
+├── README.md                       # Project overview and complete user manual
+├── ARCHITECTURE.md                 # System architecture & two-tier design documentation
+├── MATHEMATICAL_DERIVATION.md      # Mathematical derivation of QUBO and Ising mappings
+│
+├── quantumflow/                    # Core Python Package
 │   ├── __init__.py                 # Unified package exports
-│   ├── reproducibility.py          # Centralized SeedSequence & independent RNG management
-│   ├── network_model.py            # Unified topologies: 8-router mesh, Diamond, NSFNet, Ring, Grid
-│   ├── traffic_generator.py        # Reproducible flows, surge, demand spikes, presets
-│   ├── candidate_paths.py          # k-shortest loop-free paths, Yen's algorithm, validation
-│   ├── qubo_builder.py             # Unified QUBO builder, pairwise overload, linear latency, one-hot
-│   ├── ising.py                    # Dedicated QUBO-to-Ising mapping (algebraic + Qiskit Opt)
-│   ├── qaoa_backends/
-│   │   ├── __init__.py             # Backend factory and exports
-│   │   ├── common.py               # Unified QAOAResult, base classes, telemetry, metrics
-│   │   ├── custom_qaoa.py          # Backend A: Parameterized QuantumCircuit (COBYLA/SLSQP)
-│   │   └── qiskit_ansatz.py        # Backend B: Qiskit QAOAAnsatz with restarts & transpile
-│   ├── simulation.py               # Statevector expectation & finite-shot sampling engine
-│   ├── baselines.py                # Dijkstra, Congestion-aware Greedy, SciPy HiGHS MILP, Brute-force
-│   ├── evaluator.py                # Unified metrics (delay model, max/mean util, variance, cost)
-│   ├── visualizer.py               # Interactive Plotly network visualizers, radar, convergence
-│   └── hardware_interface.py       # Modular IBM Quantum Runtime readiness interface
-├── tests/                          # 32 Comprehensive Unit & Integration Tests (100% Pass)
-│   ├── test_reproducibility.py     # Independent RNG, SeedSequence determinism
-│   ├── test_network.py             # Topologies, failures, connectivity
-│   ├── test_traffic_generator.py   # Flow generation, surge, seeding
-│   ├── test_candidate_paths.py     # k-shortest simple paths, pruning
-│   ├── test_qubo.py                # Matrix symmetry, one-hot constraint, direct energy
-│   ├── test_ising.py               # Mathematical equivalence <x|H_C|x> == E_QUBO(x)
-│   ├── test_qaoa_backends.py       # Custom vs QAOAAnsatz comparison, parameter binding
-│   ├── test_simulation.py          # Exact statevector vs finite-shot statistics
-│   ├── test_baselines.py           # Dijkstra, Greedy, HiGHS MILP, Brute force
-│   └── test_integration.py         # Full multi-seed benchmark flow & scaling sweep
-├── results/                        # Pre-generated and live benchmark data
+│   ├── network.py                  # Public facade: standard 8-router mesh & scenario builder
+│   ├── network_model.py            # Core engine: NetworkTopology class, 5 presets, telemetry links
+│   ├── qubo.py                     # Public facade: concise matrix QUBO builder & decoder
+│   ├── qubo_builder.py             # Core engine: modular QUBOBuilder class, parameter sweeps
+│   ├── qaoa.py                     # Public facade: functional QAOA, NISQ noise, IBM/qBraid runners
+│   ├── qaoa_solver.py              # Class wrapper preserving legacy QAOASolver API
+│   ├── qaoa_backends/              # Pluggable modular QAOA backends
+│   │   ├── __init__.py             # Backend selector factory (get_qaoa_backend)
+│   │   ├── common.py               # Abstract BaseQAOABackend & QAOAResult schema
+│   │   ├── custom_qaoa.py          # Custom parameterized circuit (RZ, RZZ, RX gates)
+│   │   └── qiskit_ansatz.py        # Qiskit QAOAAnsatz with transpile & multi-start restarts
+│   ├── ising.py                    # Dual QUBO-to-Ising mapping (algebraic + Qiskit Opt)
+│   ├── simulation.py               # Statevector expectation, shot sampling, depolarizing noise
+│   ├── baselines.py                # Dijkstra, Congestion-aware Greedy, HiGHS MILP, Brute-force
+│   ├── metrics.py                  # Public facade: functional routing plan evaluator
+│   ├── evaluator.py                # Core engine: RoutingEvaluator class and multi-metric suite
+│   ├── benchmark.py                # Core internal benchmarking harness (run_instance)
+│   ├── hardware_interface.py       # IBM Quantum execution manager with zero token leakage
+│   ├── reproducibility.py          # Centralized SeedSequence decoupled multi-subsystem RNGs
+│   ├── traffic_generator.py        # TrafficFlow dataclass, surge generation, and demand spikes
+│   ├── candidate_paths.py          # k-shortest loop-free candidate path generation
+│   └── visualizer.py               # Interactive Plotly figures
+│
+├── tests/                          # 15 Comprehensive Unit & Integration Test Files (47 Passed)
+│   ├── test_baselines.py           # Classical solver accuracy & brute-force checks
+│   ├── test_candidate_paths.py     # k-shortest simple path generation & failure link pruning
+│   ├── test_core.py                # Core integration, one-hot ground state, qubit caps, mock cloud runs
+│   ├── test_evaluator.py           # Metric evaluation functions & wrapper checks
+│   ├── test_integration.py         # End-to-end benchmark run_instance validation
+│   ├── test_ising.py               # Algebraic vs Qiskit Opt Hamiltonian equivalence
+│   ├── test_network.py             # Topology graph creation, failure injection & recovery
+│   ├── test_nisq_and_cloud.py      # NISQ depolarizing noise, approx ratio, & cloud interoperability
+│   ├── test_qaoa.py                # QAOA circuit execution & statevector expectations
+│   ├── test_qaoa_backends.py       # Custom vs Ansatz comparison & multi-start improvements
+│   ├── test_qubo.py                # Upper-triangular matrix structure & penalty checks
+│   ├── test_reproducibility.py     # Deterministic independent RNG stream validation
+│   ├── test_simulation.py          # Shot multiplicity & empirical valid-shot fraction checks
+│   ├── test_traffic_generator.py   # Traffic generation, surge spikes, and presets
+│   └── test_visualizer_and_app.py  # Plotly visualizer charts & live Streamlit AppTest UI suite
+│
+├── results/                        # Pre-generated experimental benchmark data
 │   ├── benchmark.csv               # Raw multi-seed run rows
 │   ├── summary.csv                 # Aggregated metrics by scenario & solver
-│   └── scaling.csv                 # Problem scaling study data
-├── data/
-│   └── scenarios.json              # Pre-defined test scenarios
-├── app.py                          # Unified Streamlit Analytical Dashboard
-├── run_benchmark.py                # Unified CLI benchmark runner
-├── scaling_sweep.py                # Dedicated scaling sweep CLI
-├── launch_dashboard.bat            # Windows dashboard launcher
-├── run_benchmark.bat               # Windows benchmark launcher
-├── launch_dashboard.sh             # Linux/macOS dashboard launcher
-├── run_benchmark.sh                # Linux/macOS benchmark launcher
-├── requirements.txt                # Version-pinned, cross-platform requirements
-├── .gitignore                      # Clean repository ignore file
-├── README.md                       # Complete documentation & project submission report
-├── ARCHITECTURE.md                 # System architecture & integration documentation
-└── MATHEMATICAL_DERIVATION.md      # Mathematical derivation of QUBO & Ising mapping
+│   └── scaling.csv                 # Problem scaling study data (9 to 15 qubits)
+│
+└── data/                           # Pre-defined test scenarios
+    └── scenarios.json
 ```
 
 ---
 
-## 🏆 Scientific Integrity & Verification Notice
+## ⚖️ Engineering Design Decisions & Scope Notes
+
+1. **Slack-Free Capacity Penalty:** Hinge-squared overload penalties $\max(0, U_e - C_e)^2$ are not quadratic in binary variables without auxiliary slack qubits. QuantumFlow uses the exact quadratic congestion term $\mu (U_e / C_e)^2$ paired with an explicit pairwise overload penalty ($\lambda_2$) for concurrent flow pairs exceeding $C_e$, then strictly verifies full feasibility in post-processing.
+2. **Physical Delay Proxy Model:** Link delay is evaluated identically across all solvers via `latency * (1 + utilization)` as a deterministic stand-in for queuing congestion.
+3. **Candidate-Path Scope vs Full-Graph Baselines:** Path-based optimizers (QAOA, MILP, Brute-Force QUBO) select from `k` shortest simple candidate paths per flow (`n = flows * k` qubits), whereas Dijkstra and Greedy route over the unconstrained full graph.
+4. **Statevector Memory Boundary (`MAX_QUBITS = 20`):** Dense exact statevector simulation allocates $2^n$ state energies and is guarded at 20 qubits.
+5. **Streamlit Thread-Stack Guard:** On certain platforms, Qiskit/Rust transpilation can overflow Streamlit's default script thread stack; `app.py` executes solvers inside `execute_with_expanded_stack()` with graceful size fallback (`256 MB -> 64 MB -> 16 MB -> default`).
+
+---
+
+## 🏆 Scientific Integrity Notice
 
 In compliance with quantum computing benchmarking ethics:
-1. **Simulation vs Hardware:** All reported quantum results represent numerical simulation (exact statevector or finite-shot sampling) executed using IBM Qiskit. No results are claimed as physical quantum hardware execution without hardware job receipts.
+1. **Simulation vs Hardware:** All reported quantum results represent numerical simulation (exact statevector or finite-shot sampling) executed using IBM Qiskit. Real quantum hardware execution is explicitly marked with IBM backend identifiers and job receipts.
 2. **Objective Equivalence:** Comparisons between QAOA and classical baselines strictly distinguish between QUBO energy optimization and the physical network delay model.
 3. **No Fabricated Advantage:** QuantumFlow demonstrates the algorithmic feasibility of QAOA for multi-commodity traffic routing and documents current NISQ scaling trade-offs without assuming unwarranted quantum supremacy.
 

@@ -34,6 +34,28 @@ class SolutionMetrics:
     no_valid_sample: bool = False
     extra: Dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def peak_congestion(self) -> float:
+        return self.max_util
+
+    @property
+    def utilization_std(self) -> float:
+        return float(np.sqrt(max(0.0, self.util_variance)))
+
+    @property
+    def capacity_satisfaction_rate(self) -> float:
+        if self.feasible:
+            return 100.0
+        return float(max(0.0, 100.0 - self.overloaded_links * 25.0))
+
+    @property
+    def approximation_ratio(self) -> float:
+        return float(self.extra.get("approximation_ratio", 1.0))
+
+    @property
+    def optimality_gap_percent(self) -> float:
+        return float(self.extra.get("optimality_gap_percent", 0.0))
+
     def to_dict(self) -> Dict[str, Any]:
         d = {
             "solver": self.algorithm_name,
@@ -85,7 +107,8 @@ def evaluate(
     for flow, p in zip(flows, paths):
         d = float(flow[2] if isinstance(flow, tuple) else flow.demand)
         for e in path_edges(p):
-            load[e] += d
+            if e in load:
+                load[e] += d
 
     u = {e: load[e] / float(G.edges[e].get(cap_key, 50.0)) for e in load}
     used = np.array([x for x in u.values() if x > 0])
@@ -167,3 +190,52 @@ class RoutingEvaluator:
             total_cost=res["total_cost"],
             time_s=execution_time
         )
+
+
+@dataclass
+class BenchmarkResult:
+    """Aggregated comparative metrics across solvers for visualization."""
+    scenario_name: str
+    metrics: Dict[str, SolutionMetrics] = field(default_factory=dict)
+
+
+def build_benchmark_result(rows: List[Dict[str, Any]], scenario_name: str = "custom") -> BenchmarkResult:
+    """Convert run_instance() metric rows into a structured BenchmarkResult."""
+    milp_cost = None
+    for row in rows:
+        if row.get("solver") == "MILP" and not np.isnan(row.get("total_cost", np.nan)):
+            milp_cost = float(row["total_cost"])
+            break
+    if milp_cost is None:
+        valid_costs = [float(r["total_cost"]) for r in rows if not np.isnan(r.get("total_cost", np.nan))]
+        milp_cost = min(valid_costs) if valid_costs else 1.0
+
+    metrics_map: Dict[str, SolutionMetrics] = {}
+    for row in rows:
+        solver = str(row.get("solver", "Unknown"))
+        cost = float(row.get("total_cost", np.nan))
+        if np.isnan(cost):
+            approx_ratio = 0.0
+            opt_gap = 100.0
+        else:
+            approx_ratio = float(cost / milp_cost) if abs(milp_cost) > 1e-9 else 1.0
+            opt_gap = float(max(0.0, (cost - milp_cost) / abs(milp_cost) * 100.0)) if abs(milp_cost) > 1e-9 else 0.0
+
+        metrics_map[solver] = SolutionMetrics(
+            algorithm_name=solver,
+            avg_latency=0.0 if np.isnan(row.get("avg_latency", 0.0)) else float(row.get("avg_latency", 0.0)),
+            worst_latency=0.0 if np.isnan(row.get("worst_latency", 0.0)) else float(row.get("worst_latency", 0.0)),
+            max_util=1.0 if np.isnan(row.get("max_util", 0.0)) else float(row.get("max_util", 0.0)),
+            mean_util=0.0 if np.isnan(row.get("mean_util", 0.0)) else float(row.get("mean_util", 0.0)),
+            util_variance=0.0 if np.isnan(row.get("util_variance", 0.0)) else float(row.get("util_variance", 0.0)),
+            overloaded_links=int(row.get("overloaded_links", 0)),
+            feasible=bool(row.get("feasible", False)),
+            total_cost=0.0 if np.isnan(cost) else cost,
+            time_s=float(row.get("time_s", 0.0)),
+            no_valid_sample=bool(row.get("no_valid_sample", False)),
+            extra={
+                "approximation_ratio": approx_ratio,
+                "optimality_gap_percent": opt_gap,
+            },
+        )
+    return BenchmarkResult(scenario_name=scenario_name, metrics=metrics_map)

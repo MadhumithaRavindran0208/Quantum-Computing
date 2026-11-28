@@ -15,7 +15,10 @@ from typing import Dict, List, Tuple, Optional, Any
 import numpy as np
 from scipy.optimize import minimize
 from qiskit import transpile
-from qiskit.circuit.library import QAOAAnsatz
+try:
+    from qiskit.circuit.library import qaoa_ansatz as _build_qaoa_ansatz
+except ImportError:
+    from qiskit.circuit.library import QAOAAnsatz as _build_qaoa_ansatz
 from qiskit.quantum_info import Statevector
 
 from quantumflow.qubo_builder import Qubo
@@ -50,8 +53,8 @@ class QiskitAnsatzBackend(BaseQAOABackend):
         cost_op, ising_offset = to_ising(qubo)
         all_energies = qubo.compute_all_energies()
 
-        # Build and transpile QAOAAnsatz
-        raw_ansatz = QAOAAnsatz(cost_op, reps=reps)
+        # Build and transpile QAOA ansatz
+        raw_ansatz = _build_qaoa_ansatz(cost_op, reps=reps)
         ansatz = transpile(
             raw_ansatz,
             basis_gates=["rz", "rx", "h", "cx"],
@@ -106,10 +109,15 @@ class QiskitAnsatzBackend(BaseQAOABackend):
         ground_mask = np.isclose(all_energies, e_ground, atol=1e-6)
         p_ground = float(final_probs[ground_mask].sum())
 
-        num_params = ansatz.num_parameters
-        half_params = num_params // 2
-        gamma_vals = best_res.x[:half_params].tolist()
-        beta_vals = best_res.x[half_params:].tolist()
+        # Extract optimal beta and gamma accurately according to Qiskit parameter names
+        gamma_vals = []
+        beta_vals = []
+        for param, val in zip(ansatz.parameters, best_res.x):
+            pname = param.name.lower()
+            if pname.startswith("γ") or "gamma" in pname:
+                gamma_vals.append(float(val))
+            else:
+                beta_vals.append(float(val))
 
         return QAOAResult(
             backend_name=self.name,
@@ -135,5 +143,6 @@ class QiskitAnsatzBackend(BaseQAOABackend):
             seed=seed,
             probabilities=final_probs,
             all_energies=all_energies,
-            circuit=ansatz
+            circuit=ansatz,
+            optimal_theta=[float(v) for v in best_res.x],
         )

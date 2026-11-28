@@ -31,9 +31,17 @@ def parse_args():
     parser.add_argument("--shots", type=int, default=2048, help="Measurement shots for sampling")
     parser.add_argument("--scenarios", nargs="+", default=["normal", "surge", "failure", "multi_failure"],
                         help="Scenarios to evaluate")
+    parser.add_argument("--scenario", type=str, default=None,
+                        help="Single scenario override ('all' or normal/surge/failure/multi_failure)")
     parser.add_argument("--scaling", action="store_true", help="Also execute flow scaling sweep (3..5 flows)")
     parser.add_argument("--output-dir", type=str, default="results", help="Directory for output CSVs")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.scenario is not None:
+        if args.scenario.lower() == "all":
+            args.scenarios = ["normal", "surge", "failure", "multi_failure"]
+        else:
+            args.scenarios = [args.scenario]
+    return args
 
 
 def main():

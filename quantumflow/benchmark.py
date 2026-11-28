@@ -122,9 +122,17 @@ def run_instance(
         row.update(extra.get(name, {}))
         rows.append(row)
 
+    qaoa_dict = dict(
+        E=qa_res.all_energies,
+        theta=np.asarray(qa_res.optimal_theta if qa_res.optimal_theta else list(qa_res.optimal_beta) + list(qa_res.optimal_gamma), dtype=float),
+        history=qa_res.history,
+        nfev=qa_res.nfev,
+    )
+
     artifacts = dict(
         plans=plans,
         qaoa=qa_res,
+        qaoa_dict=qaoa_dict,
         qubo=qubo,
         paths=paths,
         times=times,

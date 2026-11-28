@@ -38,6 +38,7 @@ class QAOAResult:
     probabilities: np.ndarray
     all_energies: Optional[np.ndarray] = None
     circuit: Optional[QuantumCircuit] = None
+    optimal_theta: Optional[List[float]] = None
 
     @property
     def energy_history(self) -> List[float]:
@@ -46,6 +47,8 @@ class QAOAResult:
     @property
     def decoded_routes(self) -> Optional[List[List[int]]]:
         return self.decoded_paths
+
+    def to_dict(self) -> Dict[str, Any]:
         """Convert scalar metrics to dictionary for logging and serialization."""
         return {
             "backend": self.backend_name,

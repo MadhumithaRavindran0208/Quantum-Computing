@@ -54,6 +54,13 @@ class Link:
     latency: float
     active: bool = True
     load: float = 0.0
+    telemetry_weight: float = 1.0
+    telemetry_jitter: float = 0.0
+
+    @property
+    def effective_latency(self) -> float:
+        """Latency adjusted by telemetry link quality factor."""
+        return self.latency * self.telemetry_weight + self.telemetry_jitter
 
     @property
     def edge_key(self) -> Tuple[int, int]:

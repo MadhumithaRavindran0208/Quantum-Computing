@@ -1,22 +1,19 @@
-# QuantumFlow Dependencies & Cross-Platform Version Constraints
-# CIT - IBM Qiskit Fall Fest 2026
-# Fully verified and compatible with Python 3.10, 3.11, 3.12, 3.13, and 3.14
+# ==============================================================
+# QuantumFlow: Hybrid Quantum-Classical Network Optimization Engine
+# CIT – IBM Qiskit Fall Fest 2026
+# Core Dependencies (Compatible with Python 3.10–3.14)
+# ==============================================================
 
-# Core Quantum Framework
-qiskit>=1.1.0,<3.0.0
-qiskit-optimization>=0.6.0,<0.8.0
-qiskit-algorithms>=0.3.0,<0.5.0
-
-# Scientific Computing & Mathematical Optimization
-numpy>=1.24.0,<3.0.0
-scipy>=1.10.0,<2.0.0
-networkx>=3.0,<4.0
-pulp>=2.8.0
-
-# Interactive Dashboard & Visualizations
-streamlit>=1.30.0,<2.0.0
-plotly>=5.18.0,<8.0.0
-pandas>=2.0.0,<3.0.0
-
-# Testing & Quality Assurance
-pytest>=7.4.0,<10.0.0
+qiskit>=1.0.0
+qiskit-aer>=0.14.0
+qiskit-optimization>=0.6.0
+qiskit-ibm-runtime>=0.20.0
+qbraid>=0.8.0
+scipy>=1.10.0
+numpy>=1.23.0
+networkx>=3.0
+streamlit>=1.30.0
+pandas>=2.0.0
+plotly>=5.18.0
+matplotlib>=3.7.0
+pytest>=7.4.0
