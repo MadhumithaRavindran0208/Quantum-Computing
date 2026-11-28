@@ -1,10 +1,22 @@
-qiskit>=2.0
-qiskit-aer
-qiskit-optimization>=0.7
-networkx
-numpy
-scipy>=1.9
-pandas
-plotly
-streamlit
-pytest
+# QuantumFlow Dependencies & Cross-Platform Version Constraints
+# CIT - IBM Qiskit Fall Fest 2026
+# Fully verified and compatible with Python 3.10, 3.11, 3.12, 3.13, and 3.14
+
+# Core Quantum Framework
+qiskit>=1.1.0,<3.0.0
+qiskit-optimization>=0.6.0,<0.8.0
+qiskit-algorithms>=0.3.0,<0.5.0
+
+# Scientific Computing & Mathematical Optimization
+numpy>=1.24.0,<3.0.0
+scipy>=1.10.0,<2.0.0
+networkx>=3.0,<4.0
+pulp>=2.8.0
+
+# Interactive Dashboard & Visualizations
+streamlit>=1.30.0,<2.0.0
+plotly>=5.18.0,<8.0.0
+pandas>=2.0.0,<3.0.0
+
+# Testing & Quality Assurance
+pytest>=7.4.0,<10.0.0

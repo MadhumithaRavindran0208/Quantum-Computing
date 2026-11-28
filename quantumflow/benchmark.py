@@ -1,39 +1,133 @@
-"""Run every solver on one scenario with identical inputs; time and score each."""
+"""
+Unified Multi-Seed Benchmarking Engine for QuantumFlow.
+CIT – IBM Qiskit Fall Fest 2026
+
+Executes all classical and quantum solvers on identical network instances,
+collects runtime, telemetry, and solution metrics, and supports multi-seed
+statistical evaluation across standard scenarios.
+"""
+
 import time
+from typing import List, Dict, Tuple, Optional, Any
 import numpy as np
-from .network import candidate_paths
-from .qubo import build_qubo, decode
-from .qaoa import run_qaoa
-from .baselines import dijkstra, greedy, milp_solver
-from .metrics import evaluate
+import pandas as pd
+import networkx as nx
+
+from quantumflow.network_model import candidate_paths
+from quantumflow.qubo_builder import build_qubo
+from quantumflow.qaoa_backends import get_qaoa_backend
+from quantumflow.baselines import dijkstra, greedy, milp_solver, brute_force_qubo
+from quantumflow.evaluator import evaluate
 
 SOLVERS = ["Dijkstra", "Greedy", "MILP", "Exact (QUBO brute force)", "QAOA"]
 
-def run_instance(sc, k=3, reps=2, seed=0, maxiter=150, restarts=3):
+
+def run_instance(
+    sc: Dict[str, Any],
+    k: int = 3,
+    reps: int = 2,
+    seed: int = 0,
+    maxiter: int = 150,
+    restarts: int = 3,
+    backend: str = "ansatz",
+    shots: int = 2048,
+    optimizer: str = "COBYLA"
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """
+    Run every solver on a single scenario instance with identical inputs, time and score each.
+    
+    Solvers:
+        1. Dijkstra (Shortest path)
+        2. Greedy (Congestion-aware sequential)
+        3. MILP (Exact Mixed-Integer Linear Program via HiGHS)
+        4. Exact (QUBO brute force ground-truth)
+        5. QAOA (Selected backend)
+        
+    Returns:
+        Tuple of (list_of_metric_rows, artifact_dict).
+    """
     G, flows = sc["G"], sc["flows"]
-    t = time.perf_counter(); paths = candidate_paths(G, flows, k); q = build_qubo(G, flows, paths)
-    t_pre = time.perf_counter() - t
-    plans, times, extra = {}, {}, {}
-    for name, fn in [("Dijkstra", lambda: dijkstra(G, flows)), ("Greedy", lambda: greedy(G, flows)),
-                     ("MILP", lambda: milp_solver(G, flows, paths, q.lnorm))]:
-        t = time.perf_counter(); plans[name] = fn(); times[name] = time.perf_counter() - t
-    qa = run_qaoa(q, reps=reps, seed=seed, maxiter=maxiter, restarts=restarts)
-    E = qa["E"]; best = int(np.argmin(E))
-    t = time.perf_counter(); plans["Exact (QUBO brute force)"] = decode(q, best)[0]
-    times["Exact (QUBO brute force)"] = time.perf_counter() - t   # excludes the 2^n energy table (shared with QAOA)
-    plans["QAOA"], times["QAOA"] = qa["paths"], qa["time_s"]
-    e_opt = E[best]
-    extra["QAOA"] = dict(n_qubits=qa["n_qubits"], depth=qa["depth"], nfev=qa["nfev"],
-                         valid_sample_frac=qa["valid_sample_frac"], p_ground=qa["p_ground"],
-                         energy_gap=(E[qa["chosen"]] - e_opt) / abs(e_opt) if qa["chosen"] is not None else np.nan,
-                         qaoa_pre_s=t_pre)
-    rows = []
+    t0 = time.perf_counter()
+    paths = candidate_paths(G, flows, k)
+    qubo = build_qubo(G, flows, paths)
+    t_pre = time.perf_counter() - t0
+
+    plans: Dict[str, Optional[List[List[int]]]] = {}
+    times: Dict[str, float] = {}
+    extra: Dict[str, Dict[str, Any]] = {}
+
+    # 1. Classical Baselines
+    for name, fn in [
+        ("Dijkstra", lambda: dijkstra(G, flows)),
+        ("Greedy", lambda: greedy(G, flows)),
+        ("MILP", lambda: milp_solver(G, flows, paths, qubo.lnorm))
+    ]:
+        t_start = time.perf_counter()
+        plans[name] = fn()
+        times[name] = time.perf_counter() - t_start
+
+    # 2. Exact QUBO Brute Force Solver
+    t_start = time.perf_counter()
+    bf_paths, bf_int, bf_energy = brute_force_qubo(qubo)
+    times["Exact (QUBO brute force)"] = time.perf_counter() - t_start
+    plans["Exact (QUBO brute force)"] = bf_paths
+
+    # 3. QAOA Optimization
+    qaoa_backend_obj = get_qaoa_backend(backend)
+    qa_res = qaoa_backend_obj.solve(
+        qubo=qubo,
+        reps=reps,
+        seed=seed,
+        maxiter=maxiter,
+        restarts=restarts,
+        shots=shots,
+        optimizer=optimizer
+    )
+    plans["QAOA"] = qa_res.decoded_paths
+    times["QAOA"] = qa_res.execution_time_s
+
+    extra["QAOA"] = dict(
+        backend=qa_res.backend_name,
+        n_qubits=qa_res.num_qubits,
+        depth=qa_res.circuit_depth,
+        two_qubit_gates=qa_res.two_qubit_gate_count,
+        nfev=qa_res.nfev,
+        valid_sample_frac=qa_res.valid_sample_frac,
+        p_ground=qa_res.p_ground,
+        energy_gap=qa_res.energy_gap,
+        qaoa_pre_s=t_pre
+    )
+
+    rows: List[Dict[str, Any]] = []
     for name in SOLVERS:
-        row = dict(scenario=sc["name"], seed=seed, n_flows=len(flows), solver=name, time_s=times[name])
-        if plans[name] is None:          # QAOA found no valid sample
-            row.update(feasible=False, no_valid_sample=True)
+        row = dict(
+            scenario=sc.get("name", "custom"),
+            seed=seed,
+            n_flows=len(flows),
+            solver=name,
+            time_s=times[name]
+        )
+        if plans[name] is None:
+            # QAOA found no valid one-hot sample
+            row.update(
+                avg_latency=np.nan, worst_latency=np.nan, max_util=np.nan,
+                mean_util=np.nan, util_variance=np.nan, overloaded_links=999,
+                feasible=False, total_cost=np.nan, no_valid_sample=True
+            )
         else:
-            row.update(evaluate(G, flows, plans[name], q.lnorm), no_valid_sample=False)
+            metrics = evaluate(G, flows, plans[name], qubo.lnorm)
+            row.update(metrics)
+            row["no_valid_sample"] = False
+
         row.update(extra.get(name, {}))
         rows.append(row)
-    return rows, dict(plans=plans, qaoa=qa, qubo=q, paths=paths)
+
+    artifacts = dict(
+        plans=plans,
+        qaoa=qa_res,
+        qubo=qubo,
+        paths=paths,
+        times=times,
+        sc=sc
+    )
+    return rows, artifacts
