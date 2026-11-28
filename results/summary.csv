@@ -1,0 +1,21 @@
+scenario,solver,avg_latency,worst_latency,max_util,util_variance,total_cost,feasible,time_s
+normal,Dijkstra,4.695,6.942,0.55,0.015,1.903,1.0,0.0
+normal,Greedy,4.665,6.888,0.557,0.014,1.94,1.0,0.0
+normal,MILP,4.695,6.942,0.55,0.015,1.903,1.0,0.01
+normal,Exact (QUBO brute force),4.664,6.898,0.51,0.012,1.901,1.0,0.0
+normal,QAOA,4.917,7.58,0.51,0.012,1.997,1.0,7.05
+surge,Dijkstra,5.368,8.012,0.825,0.034,2.388,0.8,0.0
+surge,Greedy,5.353,7.685,0.715,0.02,2.452,1.0,0.0
+surge,MILP,5.384,7.985,0.765,0.029,2.357,1.0,0.01
+surge,Exact (QUBO brute force),5.272,7.97,0.735,0.026,2.297,1.0,0.0
+surge,QAOA,6.374,10.158,0.825,0.034,2.91,0.8,7.333
+failure,Dijkstra,7.632,12.437,0.685,0.026,2.915,1.0,0.0
+failure,Greedy,7.492,11.925,0.628,0.025,2.938,1.0,0.0
+failure,MILP,7.284,11.738,0.54,0.009,2.735,1.0,0.009
+failure,Exact (QUBO brute force),7.284,11.738,0.54,0.009,2.735,1.0,0.0
+failure,QAOA,7.595,12.377,0.62,0.024,2.844,1.0,8.449
+multi_failure,Dijkstra,9.0,13.143,0.81,0.045,2.978,1.0,0.0
+multi_failure,Greedy,8.615,12.163,0.748,0.036,2.959,1.0,0.0
+multi_failure,MILP,8.683,12.655,0.688,0.019,2.924,1.0,0.009
+multi_failure,Exact (QUBO brute force),8.553,12.53,0.648,0.021,2.813,1.0,0.0
+multi_failure,QAOA,8.612,12.45,0.642,0.027,2.84,1.0,8.903

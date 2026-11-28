@@ -1,0 +1,10 @@
+qiskit>=2.0
+qiskit-aer
+qiskit-optimization>=0.7
+networkx
+numpy
+scipy>=1.9
+pandas
+plotly
+streamlit
+pytest
