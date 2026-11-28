@@ -37,9 +37,16 @@ def big_stack(fn, *a):
             break
         except ValueError:
             continue
-    t = threading.Thread(target=lambda: out.update(v=fn(*a)))
+    def _runner():
+        try:
+            out["v"] = fn(*a)
+        except Exception as exc:
+            out["err"] = exc
+    t = threading.Thread(target=_runner)
     t.start(); t.join()
     threading.stack_size(0)
+    if "err" in out:
+        raise out["err"]
     return out["v"]
 
 if go_btn:
@@ -57,23 +64,26 @@ if ibm_btn:
             st.session_state.update(rows=rows, art=art, sc=sc_obj)
         else:
             rows, art = st.session_state["rows"], st.session_state["art"]
-        ibm = big_stack(
-            lambda: run_qaoa_ibm(
-                art["qubo"], reps=reps, seed=int(seed),
-                token=ibm_token or None, backend_name=ibm_backend or None,
-                sim_result=art["qaoa"],
+        try:
+            ibm = big_stack(
+                lambda: run_qaoa_ibm(
+                    art["qubo"], reps=reps, seed=int(seed),
+                    token=ibm_token or None, backend_name=ibm_backend or None,
+                    sim_result=art["qaoa"],
+                )
             )
-        )
-        ibm_label = f"QAOA (IBM: {ibm['backend_name']})"
-        ibm_row = dict(scenario=sc_obj["name"], seed=int(seed), n_flows=len(sc_obj["flows"]),
-                       solver=ibm_label, time_s=ibm["time_s"])
-        if ibm["paths"] is None:
-            ibm_row.update(feasible=False, no_valid_sample=True)
-        else:
-            ibm_row.update(evaluate(sc_obj["G"], sc_obj["flows"], ibm["paths"], art["qubo"].lnorm), no_valid_sample=False)
-        rows = [r for r in rows if not r["solver"].startswith("QAOA (IBM:")] + [ibm_row]
-        art["plans"][ibm_label] = ibm["paths"]
-        st.session_state.update(rows=rows, art=art, ibm_res=ibm)
+            ibm_label = f"QAOA (IBM: {ibm['backend_name']})"
+            ibm_row = dict(scenario=sc_obj["name"], seed=int(seed), n_flows=len(sc_obj["flows"]),
+                           solver=ibm_label, time_s=ibm["time_s"])
+            if ibm["paths"] is None:
+                ibm_row.update(feasible=False, no_valid_sample=True)
+            else:
+                ibm_row.update(evaluate(sc_obj["G"], sc_obj["flows"], ibm["paths"], art["qubo"].lnorm), no_valid_sample=False)
+            rows = [r for r in rows if not r["solver"].startswith("QAOA (IBM:")] + [ibm_row]
+            art["plans"][ibm_label] = ibm["paths"]
+            st.session_state.update(rows=rows, art=art, ibm_res=ibm)
+        except Exception as exc:
+            st.error(f"IBM Quantum run failed: {exc}")
 
 def topo_fig(G0, G, flows, plan, failed):
     pos = nx.circular_layout(G0)
