@@ -21,21 +21,13 @@ except ImportError:
     from qiskit.circuit.library import QAOAAnsatz as _build_qaoa_ansatz
 from qiskit.quantum_info import Statevector
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
-from qiskit_optimization import QuadraticProgram
 from .qubo import energies, decode
+from .ising import to_ising as _to_ising_core
 
 
 def to_ising(q):
-    """QUBO -> (SparsePauliOp cost Hamiltonian, offset) via qiskit-optimization."""
-    n = len(q.Q)
-    qp = QuadraticProgram()
-    qp.binary_var_list(n)
-    qp.minimize(
-        constant=q.const,
-        linear={i: q.Q[i, i] for i in range(n)},
-        quadratic={(i, j): q.Q[i, j] for i in range(n) for j in range(i + 1, n) if q.Q[i, j]}
-    )
-    return qp.to_ising()
+    """QUBO -> (SparsePauliOp cost Hamiltonian, offset) delegating to unified ising engine."""
+    return _to_ising_core(q)
 
 
 def _decode_samples(q, E, p, samples, noise_rate=0.0):

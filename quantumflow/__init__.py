@@ -3,8 +3,8 @@ QuantumFlow: Hybrid Quantum-Classical Network Optimization Engine
 CIT – IBM Qiskit Fall Fest 2026
 
 Unified platform combining advanced network modeling, reproducible QUBO formulation,
-dual QAOA backends (Custom Parameterized + Qiskit QAOAAnsatz), classical baselines,
-exact brute-force ground-truth validation, and interactive analytics.
+dual QAOA backends (Custom Parameterized + Qiskit qaoa_ansatz), classical baselines,
+exact brute-force ground-truth validation, cloud QPU submission, and interactive analytics.
 """
 
 __version__ = "2.0.0"
@@ -18,9 +18,7 @@ from quantumflow.network_model import (
 from quantumflow.traffic_generator import (
     TrafficFlow, make_flows, generate_traffic_flows, inject_flow_demand_spike
 )
-from quantumflow.candidate_paths import (
-    PathCandidate, candidate_paths, extract_candidate_paths
-)
+from quantumflow.candidate_paths import PathCandidate, extract_candidate_paths
 from quantumflow.qubo_builder import (
     Qubo, QUBOBuilder, build_qubo, energies, decode,
     DEFAULT_LAM1, DEFAULT_LAM2, DEFAULT_MU, MAX_QUBITS
@@ -31,12 +29,15 @@ from quantumflow.ising import (
 from quantumflow.qaoa_backends import (
     QAOAResult, CustomQAOABackend, QiskitAnsatzBackend, get_qaoa_backend, run_qaoa
 )
+from quantumflow.qaoa import run_qaoa_ibm, run_qaoa_qbraid
 from quantumflow.simulation import sample_measurement_shots, SamplingResult
 from quantumflow.baselines import (
     dijkstra, greedy, milp_solver, brute_force_qubo,
     DijkstraRouter, CongestionAwareRouter, MILPRouter, BaselineResult
 )
-from quantumflow.evaluator import evaluate, RoutingEvaluator, SolutionMetrics
+from quantumflow.evaluator import (
+    evaluate, RoutingEvaluator, SolutionMetrics, BenchmarkResult, build_benchmark_result
+)
 from quantumflow.benchmark import run_instance, SOLVERS
 from quantumflow.hardware_interface import QuantumExecutionManager, ExecutionMode
 
@@ -55,7 +56,6 @@ __all__ = [
     "generate_traffic_flows",
     "inject_flow_demand_spike",
     "PathCandidate",
-    "candidate_paths",
     "extract_candidate_paths",
     "Qubo",
     "QUBOBuilder",
@@ -71,6 +71,8 @@ __all__ = [
     "QiskitAnsatzBackend",
     "get_qaoa_backend",
     "run_qaoa",
+    "run_qaoa_ibm",
+    "run_qaoa_qbraid",
     "sample_measurement_shots",
     "SamplingResult",
     "dijkstra",
@@ -84,6 +86,8 @@ __all__ = [
     "evaluate",
     "RoutingEvaluator",
     "SolutionMetrics",
+    "BenchmarkResult",
+    "build_benchmark_result",
     "run_instance",
     "SOLVERS",
     "QuantumExecutionManager",
