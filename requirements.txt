@@ -1,6 +1,8 @@
 qiskit>=2.0
 qiskit-aer
+qiskit-ibm-runtime
 qiskit-optimization>=0.7
+qbraid
 networkx
 numpy
 scipy>=1.9

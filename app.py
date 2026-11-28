@@ -6,6 +6,8 @@ from plotly.colors import sample_colorscale
 import streamlit as st
 from quantumflow.network import build_scenario, make_topology, path_edges, edge_key
 from quantumflow.benchmark import run_instance, SOLVERS
+from quantumflow.qaoa import run_qaoa_ibm
+from quantumflow.metrics import evaluate
 
 st.set_page_config(page_title="QuantumFlow", layout="wide")
 st.title("QuantumFlow: QAOA adaptive network rerouting")
@@ -21,11 +23,20 @@ with st.sidebar:
     n_q = n_flows * k
     st.caption(f"≈ {n_q} qubits (max 20)" + ("  ⚠ over limit" if n_q > 20 else ""))
     go_btn = st.button("Run all solvers", type="primary", disabled=n_q > 20)
+    with st.expander("IBM Quantum Cloud (Open Plan)"):
+        ibm_token = st.text_input("IBM Quantum API Token", type="password", help="Leave blank to use saved QiskitRuntimeService credentials or IBM_QUANTUM_TOKEN env var.")
+        ibm_backend = st.text_input("Backend name (optional)", placeholder="auto: least_busy real QPU")
+        ibm_btn = st.button("Sample QAOA on IBM QPU", disabled=n_q > 20)
 
 def big_stack(fn, *a):
-    """Qiskit's Rust code segfaulted on Streamlit's default thread stack; run in a 256 MB-stack thread."""
+    """Qiskit's Rust code segfaulted on Streamlit's default thread stack; run in a larger-stack thread."""
     out = {}
-    threading.stack_size(256 * 1024 * 1024)
+    for size in (256 * 1024 * 1024, 64 * 1024 * 1024, 16 * 1024 * 1024, 0):
+        try:
+            threading.stack_size(size)
+            break
+        except ValueError:
+            continue
     t = threading.Thread(target=lambda: out.update(v=fn(*a)))
     t.start(); t.join()
     threading.stack_size(0)
@@ -33,8 +44,36 @@ def big_stack(fn, *a):
 
 if go_btn:
     with st.spinner("Running solvers..."):
-        rows, art = big_stack(run_instance, build_scenario(scen, int(seed), n_flows), k, reps, int(seed), maxiter, 3)
-        st.session_state.update(rows=rows, art=art, sc=build_scenario(scen, int(seed), n_flows))
+        sc_obj = build_scenario(scen, int(seed), n_flows)
+        rows, art = big_stack(run_instance, sc_obj, k, reps, int(seed), maxiter, 3)
+        st.session_state.update(rows=rows, art=art, sc=sc_obj, ibm_res=None)
+
+if ibm_btn:
+    with st.spinner("Optimising locally and submitting job to IBM Quantum..."):
+        sc_obj = st.session_state.get("sc") if "rows" in st.session_state else build_scenario(scen, int(seed), n_flows)
+        if "rows" not in st.session_state or sc_obj["name"] != scen or len(sc_obj["flows"]) != n_flows:
+            sc_obj = build_scenario(scen, int(seed), n_flows)
+            rows, art = big_stack(run_instance, sc_obj, k, reps, int(seed), maxiter, 3)
+            st.session_state.update(rows=rows, art=art, sc=sc_obj)
+        else:
+            rows, art = st.session_state["rows"], st.session_state["art"]
+        ibm = big_stack(
+            lambda: run_qaoa_ibm(
+                art["qubo"], reps=reps, seed=int(seed),
+                token=ibm_token or None, backend_name=ibm_backend or None,
+                sim_result=art["qaoa"],
+            )
+        )
+        ibm_label = f"QAOA (IBM: {ibm['backend_name']})"
+        ibm_row = dict(scenario=sc_obj["name"], seed=int(seed), n_flows=len(sc_obj["flows"]),
+                       solver=ibm_label, time_s=ibm["time_s"])
+        if ibm["paths"] is None:
+            ibm_row.update(feasible=False, no_valid_sample=True)
+        else:
+            ibm_row.update(evaluate(sc_obj["G"], sc_obj["flows"], ibm["paths"], art["qubo"].lnorm), no_valid_sample=False)
+        rows = [r for r in rows if not r["solver"].startswith("QAOA (IBM:")] + [ibm_row]
+        art["plans"][ibm_label] = ibm["paths"]
+        st.session_state.update(rows=rows, art=art, ibm_res=ibm)
 
 def topo_fig(G0, G, flows, plan, failed):
     pos = nx.circular_layout(G0)
@@ -64,7 +103,8 @@ else:
     rows, art, sc = st.session_state["rows"], st.session_state["art"], st.session_state["sc"]
     df = pd.DataFrame(rows).set_index("solver")
     with tab1:
-        solver = st.radio("Show routing plan of", SOLVERS, horizontal=True, index=len(SOLVERS) - 1)
+        solver_choices = list(art["plans"].keys())
+        solver = st.radio("Show routing plan of", solver_choices, horizontal=True, index=len(solver_choices) - 1)
         plan = art["plans"][solver]
         if plan is None:
             st.warning("QAOA returned no valid sample for this run.")
@@ -93,6 +133,16 @@ else:
         st.plotly_chart(go.Figure(go.Bar(x=[format(int(i), f"0{qa['n_qubits']}b") for i in top],
                         y=qa["probs"][top])).update_layout(title="Top-10 bitstrings (q_{n-1}…q_0)", height=300),
                         width="stretch")
+        if st.session_state.get("ibm_res"):
+            ibm = st.session_state["ibm_res"]
+            st.divider()
+            st.subheader(f"IBM Quantum Hardware Run (`{ibm['backend_name']}`)")
+            ic = st.columns(4)
+            ic[0].metric("Job ID", ibm["job_id"][:12] + "…")
+            ic[1].metric("ISA Depth", ibm["depth"])
+            ic[2].metric("Valid-sample frac", f"{ibm['valid_sample_frac']:.1%}")
+            ic[3].metric("P(ground state)", f"{ibm['p_ground']:.4f}")
+            st.caption(f"Full Job ID: `{ibm['job_id']}` | Backend: `{ibm['backend_name']}` | Time: {ibm['time_s']:.2f}s")
 with tab4:
     for f in ["summary", "scaling"]:
         p = f"results/{f}.csv"
