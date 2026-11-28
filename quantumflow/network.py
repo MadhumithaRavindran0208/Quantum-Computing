@@ -11,6 +11,8 @@ from quantumflow.network_model import (
     edge_key,
     path_edges,
     make_topology,
+    create_topology_by_name,
+    load_json_scenario,
     build_scenario,
 )
 from quantumflow.traffic_generator import make_flows
@@ -20,6 +22,8 @@ __all__ = [
     "edge_key",
     "path_edges",
     "make_topology",
+    "create_topology_by_name",
+    "load_json_scenario",
     "make_flows",
     "candidate_paths",
     "build_scenario",

@@ -13,9 +13,9 @@ import networkx as nx
 from quantumflow.network_model import NetworkTopology, edge_key, path_edges
 from quantumflow.candidate_paths import PathCandidate, candidate_paths
 
-# Default scientifically validated penalty multipliers
-DEFAULT_LAM1 = 3.0   # Exactly-one-path-per-flow penalty
-DEFAULT_LAM2 = 3.0   # Pairwise capacity overload penalty
+# Default scientifically validated penalty multipliers (normalized QUBO scale)
+DEFAULT_LAM1 = 1.5   # Exactly-one-path penalty just above max normalized single-path cost (1.0)
+DEFAULT_LAM2 = 1.5   # Pairwise capacity overload penalty
 DEFAULT_MU   = 0.5   # Quadratic congestion weight (U_e / C_e)^2
 MAX_QUBITS   = 20    # Statevector memory boundary (2^20 floats = 16 MB)
 
@@ -170,6 +170,20 @@ def build_qubo(
         data = G.edges[e]
         return float(data.get("cap", data.get("capacity", 50.0)))
 
+    # Normalize edge latency and quadratic congestion costs to [0, 1] before adding penalty
+    raw_lat = np.array([path_lat(G, paths[f][p]) / lnorm for f, p in vs], dtype=float)
+    raw_self_cong = np.array([
+        sum(mu * (demands[i] ** 2) / (get_cap(e) ** 2) for e in use[i])
+        for i in range(n)
+    ], dtype=float)
+    max_cong = float(raw_self_cong.max()) if raw_self_cong.max() > 0 else 1.0
+    cong_scale = max(1.0, max_cong)
+    norm_self_cong = raw_self_cong / cong_scale
+
+    raw_single_cost = raw_lat + norm_self_cong
+    max_single_cost = float(raw_single_cost.max()) if raw_single_cost.max() > 0 else 1.0
+    norm_single_cost = raw_single_cost / max_single_cost  # Bounded strictly in (0, 1]
+
     for i, (f, p) in enumerate(vs):
         var_info_list.append(VariableInfo(
             var_index=i,
@@ -179,16 +193,12 @@ def build_qubo(
             var_name=f"x_f{f}_p{p}"
         ))
 
-        # 1. Routing latency cost + Single-path linear term (-lam1)
-        lat_cost = path_lat(G, paths[f][p]) / lnorm
-        Q[i, i] += lat_cost - lam1
+        # 1. Normalized single-path routing cost [0, 1] + One-hot linear term (-lam1)
+        Q[i, i] += norm_single_cost[i] - lam1
 
-        # 2. Diagonal quadratic congestion and single-flow overload
+        # 2. Single-flow overload penalty
         for e in use[i]:
             c = get_cap(e)
-            # Quadratic self-term: mu * (d_i / c)^2 * x_i
-            Q[i, i] += mu * (demands[i] ** 2) / (c ** 2)
-            # Single-flow overload penalty
             if demands[i] > c:
                 Q[i, i] += lam2
 
@@ -199,12 +209,12 @@ def build_qubo(
                 Q[i, j] += 2.0 * lam1
                 continue
 
-            # Shared-link quadratic congestion & pairwise capacity overload
+            # Shared-link normalized quadratic congestion & pairwise capacity overload
             shared_edges = use[i] & use[j]
             for e in shared_edges:
                 c = get_cap(e)
-                # Exact quadratic interaction: 2 * mu * (d_i * d_j / c^2) * x_i * x_j
-                Q[i, j] += 2.0 * mu * (demands[i] * demands[j]) / (c ** 2)
+                cong_pair = 2.0 * mu * (demands[i] * demands[j]) / (c ** 2)
+                Q[i, j] += (cong_pair / cong_scale) / max_single_cost
                 # Pairwise overload penalty if joint demand exceeds capacity
                 if demands[i] + demands[j] > c:
                     Q[i, j] += lam2

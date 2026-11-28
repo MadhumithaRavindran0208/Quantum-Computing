@@ -53,11 +53,13 @@ def _decode_samples(q, E, p, samples, noise_rate=0.0):
     )
 
 
-def run_qaoa(q, reps=2, seed=0, maxiter=150, restarts=3, shots=2048, noise_rate=0.0):
+def run_qaoa(q, reps=3, seed=0, maxiter=150, restarts=3, shots=2048, noise_rate=0.0):
     """
     Run QAOA parameter optimization with exact statevector expectation,
-    followed by finite-shot sampling under optional NISQ depolarizing noise.
+    adiabatic linear-ramp warm-start initialization, and optional NISQ depolarizing noise.
     """
+    from .qaoa_backends.common import linear_ramp_schedule
+
     t0 = time.perf_counter()
     n, E = len(q.Q), energies(q)
     op, _ = to_ising(q)
@@ -67,17 +69,24 @@ def run_qaoa(q, reps=2, seed=0, maxiter=150, restarts=3, shots=2048, noise_rate=
     def probs(theta):
         return Statevector(ansatz.assign_parameters(theta)).probabilities()
 
-    for _ in range(restarts):
+    ramp_dts = [0.4, 0.7, 0.55]
+    for r_idx in range(max(1, restarts)):
         trace = []
         def f(theta):
             v = float(probs(theta) @ E)
             trace.append(v)
             return v
+        dt = ramp_dts[r_idx % len(ramp_dts)]
+        gammas0, betas0 = linear_ramp_schedule(reps, dt=dt)
+        if r_idx >= 2:
+            gammas0 = gammas0 + rng.normal(0.0, 0.08, reps)
+            betas0 = betas0 + rng.normal(0.0, 0.08, reps)
+        init_theta = np.concatenate([betas0, gammas0])
         r = minimize(
             f,
-            rng.uniform(0, np.pi, ansatz.num_parameters),
+            init_theta,
             method="COBYLA",
-            options={"maxiter": maxiter}
+            options={"maxiter": maxiter, "rhobeg": 0.25}
         )
         nfev += r.nfev
         if best is None or r.fun < best.fun:

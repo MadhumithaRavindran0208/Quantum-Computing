@@ -25,7 +25,7 @@ from quantumflow.qubo_builder import Qubo
 from quantumflow.ising import to_ising
 from quantumflow.simulation import sample_measurement_shots
 from quantumflow.reproducibility import ExperimentReproducibility
-from .common import BaseQAOABackend, QAOAResult
+from .common import BaseQAOABackend, QAOAResult, linear_ramp_schedule
 
 
 class QiskitAnsatzBackend(BaseQAOABackend):
@@ -37,7 +37,7 @@ class QiskitAnsatzBackend(BaseQAOABackend):
     def solve(
         self,
         qubo: Qubo,
-        reps: int = 2,
+        reps: int = 3,
         seed: int = 0,
         maxiter: int = 150,
         restarts: int = 3,
@@ -68,7 +68,8 @@ class QiskitAnsatzBackend(BaseQAOABackend):
         best_history: List[float] = []
         total_nfev = 0
 
-        # Multi-start COBYLA loop
+        # Multi-start COBYLA loop initialized with adiabatic linear-ramp warm-start
+        ramp_dts = [0.4, 0.7, 0.55]
         for restart_idx in range(max(1, restarts)):
             trace: List[float] = []
 
@@ -78,8 +79,20 @@ class QiskitAnsatzBackend(BaseQAOABackend):
                 trace.append(v)
                 return v
 
-            init_theta = param_rng.uniform(0.0, np.pi, ansatz.num_parameters)
-            r = minimize(f, init_theta, method="COBYLA", options={"maxiter": maxiter})
+            dt = ramp_dts[restart_idx % len(ramp_dts)]
+            gammas0, betas0 = linear_ramp_schedule(reps, dt=dt)
+            if restart_idx >= 2:
+                gammas0 = gammas0 + param_rng.normal(0.0, 0.08, reps)
+                betas0 = betas0 + param_rng.normal(0.0, 0.08, reps)
+
+            # Match Qiskit qaoa_ansatz parameter vector ordering: [beta_0..beta_{p-1}, gamma_0..gamma_{p-1}]
+            init_theta = np.concatenate([betas0, gammas0])
+            r = minimize(
+                f,
+                init_theta,
+                method="COBYLA",
+                options={"maxiter": maxiter, "rhobeg": 0.25}
+            )
             total_nfev += getattr(r, "nfev", len(trace))
 
             if best_res is None or r.fun < best_res.fun:

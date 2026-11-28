@@ -4,7 +4,7 @@ CIT – IBM Qiskit Fall Fest 2026
 """
 
 from typing import Dict, Any, Optional
-from .common import BaseQAOABackend, QAOAResult
+from .common import BaseQAOABackend, QAOAResult, linear_ramp_schedule
 from .custom_qaoa import CustomQAOABackend
 from .qiskit_ansatz import QiskitAnsatzBackend
 
@@ -28,7 +28,7 @@ def get_qaoa_backend(name: str = "ansatz") -> BaseQAOABackend:
 
 def run_qaoa(
     qubo: Any,
-    reps: int = 2,
+    reps: int = 3,
     seed: int = 0,
     maxiter: int = 150,
     restarts: int = 3,
@@ -52,6 +52,7 @@ def run_qaoa(
 __all__ = [
     "BaseQAOABackend",
     "QAOAResult",
+    "linear_ramp_schedule",
     "CustomQAOABackend",
     "QiskitAnsatzBackend",
     "get_qaoa_backend",

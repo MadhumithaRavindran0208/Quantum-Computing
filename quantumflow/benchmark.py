@@ -25,7 +25,7 @@ SOLVERS = ["Dijkstra", "Greedy", "MILP", "Exact (QUBO brute force)", "QAOA"]
 def run_instance(
     sc: Dict[str, Any],
     k: int = 3,
-    reps: int = 2,
+    reps: int = 3,
     seed: int = 0,
     maxiter: int = 150,
     restarts: int = 3,

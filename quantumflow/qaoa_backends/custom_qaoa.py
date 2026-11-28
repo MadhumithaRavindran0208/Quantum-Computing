@@ -23,7 +23,7 @@ from quantumflow.qubo_builder import Qubo
 from quantumflow.ising import to_ising
 from quantumflow.simulation import sample_measurement_shots
 from quantumflow.reproducibility import ExperimentReproducibility
-from .common import BaseQAOABackend, QAOAResult
+from .common import BaseQAOABackend, QAOAResult, linear_ramp_schedule
 
 
 class CustomQAOABackend(BaseQAOABackend):
@@ -70,7 +70,7 @@ class CustomQAOABackend(BaseQAOABackend):
     def solve(
         self,
         qubo: Qubo,
-        reps: int = 2,
+        reps: int = 3,
         seed: int = 0,
         maxiter: int = 150,
         restarts: int = 1,
@@ -93,13 +93,17 @@ class CustomQAOABackend(BaseQAOABackend):
         best_history: List[float] = []
         total_nfev = 0
 
-        # Run classical optimization with optional restarts
+        # Run classical optimization with adiabatic linear-ramp warm-start and optional restarts
+        ramp_dts = [0.4, 0.7, 0.55]
         for restart_idx in range(max(1, restarts)):
             trace: List[float] = []
 
-            # Initialize [gamma_0..gamma_{p-1}, beta_0..beta_{p-1}]
-            init_gamma = param_rng.uniform(0.05, np.pi / 2, reps)
-            init_beta = param_rng.uniform(0.05, np.pi / 4, reps)
+            # Initialize [gamma_0..gamma_{p-1}, beta_0..beta_{p-1}] via linear ramp schedule
+            dt = ramp_dts[restart_idx % len(ramp_dts)]
+            init_gamma, init_beta = linear_ramp_schedule(reps, dt=dt)
+            if restart_idx >= 2:
+                init_gamma = init_gamma + param_rng.normal(0.0, 0.08, reps)
+                init_beta = init_beta + param_rng.normal(0.0, 0.08, reps)
             x0 = np.concatenate([init_gamma, init_beta])
 
             def objective(params: np.ndarray) -> float:
@@ -118,7 +122,7 @@ class CustomQAOABackend(BaseQAOABackend):
             opt_name = optimizer.upper()
             options = {"maxiter": maxiter}
             if opt_name == "COBYLA":
-                options["rhobeg"] = 0.5
+                options["rhobeg"] = 0.25
             elif opt_name == "SLSQP":
                 options["ftol"] = 1e-4
 

@@ -82,3 +82,43 @@ def test_qaoa_result_to_dict_and_benchmark_integration():
     assert ibm["nfev"] == art["qaoa"].nfev
     assert ibm["paths"] is not None
 
+
+def test_normal_scenario_qaoa_matches_exact_direct_paths():
+    """Verify QAOA (p=3 + linear ramp warm-start) matches Exact QUBO and MILP direct paths."""
+    from quantumflow.network_model import build_scenario
+    from quantumflow.benchmark import run_instance
+    from quantumflow.ising import to_ising
+
+    sc = build_scenario("normal", seed=0, n_flows=4)
+    rows, art = run_instance(sc, k=3, reps=3, seed=0, maxiter=100, restarts=2, backend="ansatz", shots=2048)
+
+    op, off = to_ising(art["qubo"])
+    ising_diag = np.real(np.diag(op.to_matrix())) + off
+    ising_min_idx = int(np.argmin(ising_diag))
+    ising_paths, ok, _ = art["qubo"].decode(ising_min_idx)
+    assert ok
+    assert ising_paths == art["plans"]["MILP"]
+    assert ising_paths == art["plans"]["Exact (QUBO brute force)"]
+    assert art["plans"]["QAOA"] == art["plans"]["Exact (QUBO brute force)"]
+
+
+def test_real_backbone_and_json_scenarios():
+    """Verify NSFNet backbone, Bottleneck Diamond, and data/scenarios.json presets differentiate solvers."""
+    from quantumflow.network_model import build_scenario, load_json_scenario
+    from quantumflow.benchmark import run_instance
+
+    # 1. JSON scenario_surge on Bottleneck Diamond: Dijkstra overloads core while QAOA stays feasible
+    sc_dia = load_json_scenario("scenario_surge")
+    rows_dia, art_dia = run_instance(sc_dia, k=3, reps=3, seed=0, maxiter=60, restarts=2)
+    by_solver = {r["solver"]: r for r in rows_dia}
+    assert by_solver["Dijkstra"]["feasible"] is False
+    assert by_solver["QAOA"]["feasible"] is True
+    assert by_solver["QAOA"]["total_cost"] < by_solver["Dijkstra"]["total_cost"]
+
+    # 2. NSFNet 14-node US backbone topology
+    sc_nsf = build_scenario("failure", seed=0, n_flows=3, topology_name="nsfnet")
+    assert len(sc_nsf["G"].nodes) == 14
+    assert len(sc_nsf["failed"]) == 1
+
+
+

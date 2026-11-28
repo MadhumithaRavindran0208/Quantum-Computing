@@ -21,13 +21,14 @@ from quantumflow.benchmark import run_instance, SOLVERS
 
 def parse_args():
     parser = argparse.ArgumentParser(description="QuantumFlow Unified Benchmark Suite")
-    parser.add_argument("--seeds", type=int, default=3, help="Number of independent random seeds")
+    parser.add_argument("--seeds", type=int, default=5, help="Number of independent random seeds")
     parser.add_argument("--flows", type=int, default=4, help="Number of concurrent traffic flows")
     parser.add_argument("--k", type=int, default=3, help="Candidate paths per flow")
-    parser.add_argument("--reps", type=int, default=2, help="QAOA circuit depth p (layers)")
+    parser.add_argument("--reps", type=int, default=3, help="QAOA circuit depth p (layers)")
     parser.add_argument("--maxiter", type=int, default=100, help="Optimizer max iterations per restart")
     parser.add_argument("--restarts", type=int, default=2, help="Randomized optimizer restarts")
     parser.add_argument("--backend", choices=["ansatz", "custom"], default="ansatz", help="QAOA circuit backend")
+    parser.add_argument("--topology", type=str, default="mesh_8", help="Topology name (mesh_8, diamond, nsfnet, grid_3x3)")
     parser.add_argument("--shots", type=int, default=2048, help="Measurement shots for sampling")
     parser.add_argument("--scenarios", nargs="+", default=["normal", "surge", "failure", "multi_failure"],
                         help="Scenarios to evaluate")
@@ -61,7 +62,7 @@ def main():
         print(f"\n--- Running Scenario: {scen.upper()} ---")
         for s in range(args.seeds):
             t_s = time.perf_counter()
-            sc = build_scenario(scen, seed=s, n_flows=args.flows)
+            sc = build_scenario(scen, seed=s, n_flows=args.flows, topology_name=args.topology)
             rows, _ = run_instance(
                 sc=sc,
                 k=args.k,

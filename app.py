@@ -17,7 +17,7 @@ import streamlit as st
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 
 from quantumflow.network_model import (
-    NetworkTopology, make_topology, build_scenario, edge_key, path_edges
+    NetworkTopology, make_topology, create_topology_by_name, build_scenario, edge_key, path_edges
 )
 from quantumflow.benchmark import run_instance, SOLVERS
 from quantumflow.evaluator import evaluate, build_benchmark_result
@@ -58,15 +58,24 @@ st.caption("CIT – IBM Qiskit Fall Fest 2026 | Unified Hybrid Quantum-Classical
 with st.sidebar:
     st.markdown("<span class='qiskit-badge'>IBM Qiskit Fall Fest 2026</span>", unsafe_allow_html=True)
     st.header("1. Experiment Configuration")
-    scen = st.selectbox("Scenario", ["normal", "surge", "failure", "multi_failure"], index=0)
+    topo_choice = st.selectbox(
+        "Network Topology",
+        ["8-Router Mesh", "NSFNet (14-Node US Backbone)", "Bottleneck Diamond (6-Node)", "Grid 3x3 (9-Node)"],
+        index=0,
+    )
+    scen = st.selectbox(
+        "Scenario",
+        ["normal", "surge", "failure", "multi_failure", "scenario_normal", "scenario_surge", "scenario_nsfnet"],
+        index=0,
+    )
     n_flows = st.slider("Concurrent Traffic Flows", min_value=2, max_value=5, value=4)
     k_paths = st.slider("Candidate Paths per Flow (k)", min_value=2, max_value=4, value=3)
-    seed = st.number_input("Reproducibility Master Seed", min_value=0, max_value=9999, value=0)
+    seed = st.number_input("Reproducibility Master Seed", min_value=0, max_value=9999, value=2)
 
     st.header("2. Quantum Solver Parameters")
     backend_choice = st.selectbox("QAOA Circuit Backend", ["Qiskit QAOAAnsatz", "Custom Parameterized QAOA"], index=0)
     backend_key = "ansatz" if "Ansatz" in backend_choice else "custom"
-    reps = st.slider("Circuit Depth p (Layers)", min_value=1, max_value=4, value=2)
+    reps = st.slider("Circuit Depth p (Layers)", min_value=1, max_value=4, value=3)
     maxiter = st.slider("Max Optimizer Iterations / Restart", min_value=25, max_value=200, value=100)
     restarts = st.slider("Randomized Optimizer Restarts", min_value=1, max_value=4, value=2)
     shots = st.select_slider("Measurement Shots", options=[512, 1024, 2048, 4096, 8192], value=2048)
@@ -110,7 +119,7 @@ def execute_with_expanded_stack(fn, *args):
 
 if run_btn:
     with st.spinner("Executing QAOA and Classical Baselines..."):
-        sc = build_scenario(scen, seed=int(seed), n_flows=n_flows)
+        sc = build_scenario(scen, seed=int(seed), n_flows=n_flows, topology_name=topo_choice)
         rows, artifacts = execute_with_expanded_stack(
             run_instance,
             sc,
@@ -130,9 +139,9 @@ if ibm_btn:
         try:
             from quantumflow.qaoa import run_qaoa_ibm
 
-            sc_obj = st.session_state.get("sc") if "rows" in st.session_state else build_scenario(scen, int(seed), n_flows)
+            sc_obj = st.session_state.get("sc") if "rows" in st.session_state else build_scenario(scen, int(seed), n_flows, topology_name=topo_choice)
             if "rows" not in st.session_state or sc_obj["name"] != scen or len(sc_obj["flows"]) != n_flows:
-                sc_obj = build_scenario(scen, int(seed), n_flows)
+                sc_obj = build_scenario(scen, int(seed), n_flows, topology_name=topo_choice)
                 rows, artifacts = execute_with_expanded_stack(
                     run_instance,
                     sc_obj,
@@ -187,9 +196,9 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 if "rows" not in st.session_state:
     with tab1:
         st.info("Configure your experiment settings in the sidebar and click **Run All Solvers** to execute.")
-        # Show default topology using quantumflow.visualizer
-        default_topo = NetworkTopology.create_8node_mesh()
-        fig_init = plot_network_topology(default_topo, title="Default 8-Router Mesh Topology", height=460)
+        # Show selected topology using quantumflow.visualizer
+        default_topo = create_topology_by_name(topo_choice)
+        fig_init = plot_network_topology(default_topo, title=f"{default_topo.name} Topology", height=460)
         st.plotly_chart(fig_init, width="stretch")
 
 else:
@@ -212,7 +221,7 @@ else:
                 st.warning(f"{selected_solver} returned no valid routing plan for this run.")
             else:
                 fig_topo = plot_network_topology(
-                    topology=sc["G"],
+                    topology=sc.get("topology", sc["G"]),
                     routes=plan,
                     flows=sc["flows"],
                     failed_links=sc["failed"],

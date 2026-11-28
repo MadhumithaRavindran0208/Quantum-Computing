@@ -50,12 +50,13 @@ def make_flows(
     G: nx.Graph,
     n: int,
     seed: int = 0,
-    dmin: float = 2.0,
-    dmax: float = 5.0
+    dmin: float = 4.0,
+    dmax: float = 7.0
 ) -> List[Tuple[int, int, float]]:
     """
-    Generate n distinct (src, dst, demand) flows deterministically from seed (Source B compatible).
-    Uses isolated random.Random instance derived from seed.
+    Generate n distinct (src, dst, demand) flows deterministically from seed.
+    Default demand range (4.0–7.0 units on 8.0–15.0 capacity links) induces
+    realistic multi-flow bottleneck contention rather than unconstrained shortest paths.
     """
     rep = ExperimentReproducibility(master_seed=seed)
     rng = rep.get_traffic_python_rng()
@@ -107,10 +108,10 @@ def generate_traffic_flows(
 
     elif "nsfnet" in topo_name:
         return [
-            TrafficFlow(flow_id=0, source=0, destination=13, demand=22.0, name="Flow-0 (Seattle->Miami)"),
-            TrafficFlow(flow_id=1, source=1, destination=11, demand=26.0, name="Flow-1 (SF->New York)"),
-            TrafficFlow(flow_id=2, source=2, destination=10, demand=24.0, name="Flow-2 (LA->Boston)"),
-            TrafficFlow(flow_id=3, source=6, destination=8,  demand=20.0, name="Flow-3 (Chicago->Atlanta)")
+            TrafficFlow(flow_id=0, source=0, destination=11, demand=38.0, name="Flow-0 (Seattle->New York)"),
+            TrafficFlow(flow_id=1, source=1, destination=10, demand=38.0, name="Flow-1 (SF->Boston)"),
+            TrafficFlow(flow_id=2, source=2, destination=13, demand=35.0, name="Flow-2 (LA->Miami)"),
+            TrafficFlow(flow_id=3, source=5, destination=9,  demand=32.0, name="Flow-3 (Houston->Pittsburgh)")
         ]
 
     # Fallback to reproducible sampling

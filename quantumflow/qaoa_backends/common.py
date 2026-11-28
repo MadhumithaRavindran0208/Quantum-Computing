@@ -11,6 +11,22 @@ from qiskit import QuantumCircuit
 from quantumflow.qubo_builder import Qubo
 
 
+def linear_ramp_schedule(reps: int, dt: float = 0.6) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Compute adiabatic linear-ramp QAOA initial parameters (gamma, beta) for depth p=reps.
+
+    Schedule:
+        gamma_l = ((l + 0.5) / p) * dt
+        beta_l  = -(1 - (l + 0.5) / p) * dt
+    Uses opposite signs because |+>^N is the ground state of -Sum_i X_i while
+    QAOA cost/mixer unitaries execute exp(-i * gamma * H_C) and exp(-i * beta * Sum X_i).
+    """
+    l_vals = np.arange(max(1, int(reps)), dtype=float)
+    gammas = ((l_vals + 0.5) / float(reps)) * dt
+    betas = -(1.0 - (l_vals + 0.5) / float(reps)) * dt
+    return gammas, betas
+
+
 @dataclass
 class QAOAResult:
     """Unified result structure produced by all QAOA backends."""

@@ -264,43 +264,94 @@ __all__ = [
     "Link",
     "NetworkTopology",
     "make_topology",
+    "create_topology_by_name",
+    "load_json_scenario",
     "build_scenario",
     "candidate_paths",
     "extract_candidate_paths",
 ]
 # -----------------------------------------------------------------------------
-# Source B Compatibility Functions
+# Source B Compatibility & Real Backbone Scenario Functions
 # -----------------------------------------------------------------------------
 def make_topology() -> nx.Graph:
     """Returns NetworkX Graph of the 8-router mesh topology (Source B compatible)."""
     return NetworkTopology.create_8node_mesh().to_networkx(active_only=True)
 
 
-def build_scenario(name: str, seed: int = 0, n_flows: int = 4, surge: float = 1.5) -> Dict[str, Any]:
+def create_topology_by_name(topology_name: str) -> NetworkTopology:
+    """Instantiate any supported network topology by name."""
+    key = topology_name.lower().strip()
+    if any(t in key for t in ("nsfnet", "nsf")):
+        return NetworkTopology.create_nsfnet()
+    if any(t in key for t in ("diamond", "bottleneck")):
+        return NetworkTopology.create_bottleneck_diamond()
+    if any(t in key for t in ("grid", "3x3")):
+        return NetworkTopology.create_grid_3x3()
+    if "ring" in key:
+        return NetworkTopology.create_ring_mesh()
+    return NetworkTopology.create_8node_mesh()
+
+
+def load_json_scenario(scenario_id: str) -> Dict[str, Any]:
+    """Load a curated real-world scenario from data/scenarios.json."""
+    import json
+    import os
+    json_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "data", "scenarios.json")
+    )
+    with open(json_path, "r", encoding="utf-8") as fh:
+        payload = json.load(fh)
+    entry = next((s for s in payload.get("scenarios", []) if s["id"] == scenario_id), None)
+    if entry is None:
+        raise ValueError(f"Scenario ID '{scenario_id}' not found in data/scenarios.json")
+
+    topo = create_topology_by_name(entry["topology"])
+    G = topo.to_networkx(active_only=True)
+    flows = [(int(f["source"]), int(f["destination"]), float(f["demand"])) for f in entry["flows"]]
+    return dict(G=G, flows=flows, failed=[], name=scenario_id, topology=topo)
+
+
+def build_scenario(
+    name: str,
+    seed: int = 0,
+    n_flows: int = 4,
+    surge: float = 1.5,
+    topology_name: str = "mesh_8"
+) -> Dict[str, Any]:
     """
-    Build automated scenario dict(G, flows, failed, name, rep) with deterministic failure injection.
-    Supports: 'normal' | 'surge' | 'failure' | 'multi_failure'.
+    Build automated scenario dict(G, flows, failed, name, topology, rep) with realistic contention
+    and deterministic failure injection.
+    Supports: 'normal' | 'surge' | 'failure' | 'multi_failure' or JSON IDs ('scenario_normal', ...).
     Keeps network connected and routable.
     """
+    if name in ("scenario_normal", "scenario_surge", "scenario_nsfnet"):
+        return load_json_scenario(name)
+
     if name not in ("normal", "surge", "failure", "multi_failure"):
         raise ValueError(f"Unknown scenario '{name}'")
 
     rep = ExperimentReproducibility(master_seed=seed)
-    topo = NetworkTopology.create_8node_mesh()
+    topo = create_topology_by_name(topology_name)
     G = topo.to_networkx(active_only=True)
 
-    # Generate flows using reproducibility manager
-    from quantumflow.traffic_generator import make_flows
-    flows = make_flows(G, n=n_flows, seed=seed)
+    # Generate realistic competing traffic flows matching selected topology
+    from quantumflow.traffic_generator import make_flows, generate_traffic_flows
+    if "8-router" in topo.name.lower() or "ring" in topo.name.lower():
+        flows = make_flows(G, n=n_flows, seed=seed)
+    else:
+        preset = "high_contention" if name == "surge" else "default"
+        structured = generate_traffic_flows(topo, preset=preset, num_flows=n_flows, seed=seed)
+        flows = [f.to_tuple() for f in structured[:n_flows]]
 
-    if name == "surge":
+    if name == "surge" and ("8-router" in topo.name.lower() or "ring" in topo.name.lower()):
         flows = [(s, t, d * surge) for s, t, d in flows]
 
     failed = []
     if name in ("failure", "multi_failure"):
+        weight_key = "lat" if any("lat" in d for _, _, d in G.edges(data=True)) else "latency"
         load = {edge_key(*e): 0.0 for e in G.edges}
         for s, t, d in flows:
-            for e in path_edges(nx.shortest_path(G, s, t, weight="lat")):
+            for e in path_edges(nx.shortest_path(G, s, t, weight=weight_key)):
                 load[e] += d
 
         want = 1 if name == "failure" else 2
