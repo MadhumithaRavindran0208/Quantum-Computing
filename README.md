@@ -14,9 +14,9 @@
 
 Modern communication networks operate under dynamic traffic fluctuations, localized bottleneck congestion, and unexpected hardware or optical link disruptions. Traditional shortest-path routing mechanisms (such as Dijkstra's algorithm) calculate routes for individual flows in isolation, ignoring coupled link-capacity constraints across concurrent demands.
 
-**QuantumFlow** is a unified, reproducible, hybrid quantum-classical optimization platform designed to solve coupled multi-flow network routing challenges using the **Quantum Approximate Optimisation Algorithm (QAOA)** and **IBM Qiskit**.
+QuantumFlow is a unified, reproducible, hybrid quantum-classical optimization platform designed to solve coupled multi-flow network routing challenges using the **Quantum Approximate Optimisation Algorithm (QAOA)** and **IBM Qiskit**.
 
-This platform unifies the advanced topological modeling and interactive dashboard from the **ZIP implementation** with the rigorous reproducibility, Qiskit `QAOAAnsatz`, multi-start COBYLA, and multi-seed benchmarking framework from the **GitHub repository** (`MadhumithaRavindran0208/Quantum-Computing`), enhanced with real IBM Quantum Runtime hardware execution, qBraid cloud access, and NISQ hardware noise emulation.
+This platform unifies the advanced topological modeling and interactive dashboard from the ZIP implementation with the rigorous reproducibility, Qiskit `QAOAAnsatz`, multi-start COBYLA, and multi-seed benchmarking framework from the *GitHub repository*, enhanced with real IBM Quantum Runtime hardware execution, qBraid cloud access, and NISQ hardware noise emulation.
 
 ---
 
