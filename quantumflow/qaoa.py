@@ -310,11 +310,14 @@ def run_qaoa_ibm(q, reps=2, seed=0, maxiter=150, restarts=3, shots=2048,
     t0 = time.perf_counter()
     if backend is None:
         from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
-        tok = token or os.environ.get("IBM_QUANTUM_TOKEN") or None
-        resolved_channel = channel or "ibm_quantum_platform"
-        svc_kw = {k: v for k, v in [("channel", resolved_channel), ("token", tok), ("instance", instance)] if v}
+        raw_tok = token or os.environ.get("IBM_QUANTUM_TOKEN") or os.environ.get("QISKIT_IBM_TOKEN") or ""
+        tok = raw_tok.strip() or None
+        raw_inst = instance or os.environ.get("IBM_QUANTUM_INSTANCE") or ""
+        inst = raw_inst.strip() or None
+        resolved_channel = channel or ("ibm_quantum_platform" if tok else None)
+        svc_kw = {k: v for k, v in [("channel", resolved_channel), ("token", tok), ("instance", inst)] if v}
         service = QiskitRuntimeService(**svc_kw)
-        backend = (service.backend(backend_name) if backend_name
+        backend = (service.backend(backend_name.strip()) if backend_name and backend_name.strip()
                    else service.least_busy(operational=True, simulator=False, min_num_qubits=n))
         sampler = SamplerV2(mode=backend)
     else:

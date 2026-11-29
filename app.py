@@ -94,7 +94,9 @@ with st.sidebar:
     run_btn = st.button("🚀 Run All Solvers", type="primary", disabled=over_limit, width="stretch")
 
     with st.expander("☁️ Dual-Stage Hardware & IBM Quantum Cloud"):
-        ibm_token = st.text_input("IBM Quantum API Token", type="password", help="Leave blank to use saved QiskitRuntimeService credentials or IBM_QUANTUM_TOKEN env var.")
+        ibm_token = st.text_input("IBM Quantum API Token", type="password", help="Paste your IBM Cloud API key from quantum.cloud.ibm.com, or leave blank to use saved QiskitRuntimeService credentials.")
+        ibm_instance = st.text_input("IBM Instance / CRN (optional)", placeholder="crn:v1:bluemix:public:quantum-computing:...", help="Provide your IBM Cloud Quantum instance CRN or name if automatic instance lookup fails.")
+        ibm_channel = st.selectbox("Runtime Channel", ["ibm_quantum_platform", "ibm_cloud"], index=0)
         ibm_backend = st.text_input("Backend name (optional)", placeholder="auto: least_busy real QPU")
         ibm_btn = st.button("Sample QAOA on IBM QPU", disabled=over_limit, width="stretch")
         mock_hw_btn = st.button("Compare Simulator vs Offline QPU Emulator", disabled=over_limit, width="stretch")
@@ -193,7 +195,8 @@ if ibm_btn:
             ibm = execute_with_expanded_stack(
                 lambda: run_qaoa_ibm(
                     artifacts["qubo"], reps=reps, seed=int(seed), shots=shots,
-                    token=ibm_token or None, backend_name=ibm_backend or None,
+                    token=ibm_token or None, channel=ibm_channel,
+                    instance=ibm_instance or None, backend_name=ibm_backend or None,
                     sim_result=sim_qa,
                 )
             )
@@ -215,7 +218,11 @@ if ibm_btn:
         except ImportError as exc:
             st.error(f"Missing IBM Quantum Runtime dependency (`qiskit-ibm-runtime`): {exc}. Run `pip install -r requirements.txt`.")
         except Exception as exc:
-            st.error(f"IBM Quantum execution failed: {exc}")
+            st.error(
+                f"IBM Quantum execution failed: {exc}\n\n"
+                "Tip: Use an IBM Cloud API key from quantum.cloud.ibm.com (and paste your Instance CRN above if auto-discovery fails), "
+                "or click **Compare Simulator vs Offline QPU Emulator** to test Dual-Stage hardware execution offline without a token."
+            )
 
 
 # -----------------------------------------------------------------------------
