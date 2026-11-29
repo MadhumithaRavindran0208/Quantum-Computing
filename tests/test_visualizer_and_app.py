@@ -12,6 +12,7 @@ from quantumflow.visualizer import (
     plot_network_topology,
     plot_convergence_curve,
     plot_quantum_probabilities,
+    plot_sim_vs_hw_probabilities,
     plot_metrics_comparison_bars,
     plot_radar_comparison,
 )
@@ -54,6 +55,10 @@ def test_visualizer_builds_all_charts():
     fig_prob = plot_quantum_probabilities(top_tuples)
     assert len(fig_conv.data) == 1
     assert len(fig_prob.data) == 1
+
+    # 5. Simulator vs Hardware dual-stage bar chart
+    fig_dual = plot_sim_vs_hw_probabilities(qa.probabilities, qa.probabilities * 0.9 + 0.1 / len(qa.probabilities), energies=qa.all_energies)
+    assert len(fig_dual.data) == 2
 
 
 def test_streamlit_app_renders_and_executes():

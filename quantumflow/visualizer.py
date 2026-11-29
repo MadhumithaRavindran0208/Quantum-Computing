@@ -306,6 +306,77 @@ def plot_quantum_probabilities(
     return fig
 
 
+def plot_sim_vs_hw_probabilities(
+    sim_probs: np.ndarray,
+    hw_probs: np.ndarray,
+    energies: Optional[np.ndarray] = None,
+    max_states: int = 10,
+    sim_label: str = "Simulator (Trained)",
+    hw_label: str = "Hardware QPU (Sampled)",
+    title: str = "Simulator vs Hardware Measurement Distributions",
+) -> go.Figure:
+    """
+    Plot grouped side-by-side bitstring probabilities comparing Phase-1 Simulator
+    predictions against Phase-2 Hardware / QPU measurement counts.
+    """
+    p = np.asarray(sim_probs, dtype=float)
+    q = np.asarray(hw_probs, dtype=float)
+    if p.size == 0 or q.size == 0:
+        return go.Figure()
+    if p.sum() > 0:
+        p = p / p.sum()
+    if q.sum() > 0:
+        q = q / q.sum()
+
+    n_bits = max(1, int(np.log2(max(len(p), len(q)))))
+    combined = p + q
+    top_idx = np.argsort(combined)[::-1][:max_states]
+
+    labels = [f"|{format(int(i), f'0{n_bits}b')}>" for i in top_idx]
+    sim_pct = [float(p[i]) * 100.0 for i in top_idx]
+    hw_pct = [float(q[i]) * 100.0 for i in top_idx]
+    hover_extra = [
+        (f"<br>QUBO Energy: {float(energies[i]):.3f}" if energies is not None and i < len(energies) else "")
+        for i in top_idx
+    ]
+
+    fig = go.Figure(data=[
+        go.Bar(
+            name=sim_label,
+            x=labels,
+            y=sim_pct,
+            marker_color="#38BDF8",
+            text=[f"{v:.1f}%" for v in sim_pct],
+            textposition="outside",
+            hovertext=[f"{lbl}<br>{sim_label}: {v:.2f}%{hx}" for lbl, v, hx in zip(labels, sim_pct, hover_extra)],
+            hoverinfo="text",
+        ),
+        go.Bar(
+            name=hw_label,
+            x=labels,
+            y=hw_pct,
+            marker_color="#F43F5E",
+            text=[f"{v:.1f}%" for v in hw_pct],
+            textposition="outside",
+            hovertext=[f"{lbl}<br>{hw_label}: {v:.2f}%{hx}" for lbl, v, hx in zip(labels, hw_pct, hover_extra)],
+            hoverinfo="text",
+        ),
+    ])
+
+    fig.update_layout(
+        barmode="group",
+        title=dict(text=title, font=dict(size=14, color="#E2E8F0")),
+        xaxis=dict(title="Basis State |x>", color="#94A3B8", tickangle=-30),
+        yaxis=dict(title="Probability (%)", color="#94A3B8", gridcolor="#1E293B"),
+        plot_bgcolor="#0B132B",
+        paper_bgcolor="#0B132B",
+        height=390,
+        margin=dict(l=40, r=30, t=50, b=50),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(color="#CBD5E1")),
+    )
+    return fig
+
+
 def plot_metrics_comparison_bars(benchmark: BenchmarkResult) -> go.Figure:
     """
     Side-by-side comparative bar chart across all algorithms for Latency,

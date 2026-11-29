@@ -6,6 +6,6 @@ Delegates directly to `quantumflow.evaluator.evaluate` to guarantee identical me
 across CLI benchmarks, notebooks, cloud runs, and the interactive dashboard.
 """
 
-from quantumflow.evaluator import evaluate
+from quantumflow.evaluator import evaluate, compute_hop_counts, compare_simulator_vs_hardware
 
-__all__ = ["evaluate"]
+__all__ = ["evaluate", "compute_hop_counts", "compare_simulator_vs_hardware"]

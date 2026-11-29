@@ -148,5 +148,144 @@ def test_congestion_mesh_6_and_png_export(tmp_path):
     assert abs(demo_out["route"].cost - demo_out["classical"].cost) < 1e-6
 
 
+def test_dual_stage_execution_manager_generic_backend(tmp_path):
+    """Verify Train-on-Simulator -> Sample-on-Hardware pipeline and comparative metrics."""
+    from qiskit.providers.fake_provider import GenericBackendV2
+    from quantumflow.network import build_scenario, candidate_paths
+    from quantumflow.qubo_builder import build_qubo
+    from quantumflow.hardware_interface import QuantumExecutionManager, ExecutionMode, DualStageResult
+
+    sc = build_scenario("normal", seed=0, n_flows=2)
+    cands = candidate_paths(sc["G"], sc["flows"], k=2)
+    qubo = build_qubo(sc["G"], sc["flows"], cands)
+
+    mock_qpu = GenericBackendV2(num_qubits=len(qubo.Q), basis_gates=["rz", "rx", "sx", "x", "cx"], seed=0)
+    params_file = tmp_path / "trained_qaoa.json"
+
+    mgr = QuantumExecutionManager(
+        mode=ExecutionMode.DUAL_STAGE,
+        training_backend=ExecutionMode.STATEVECTOR,
+        execution_backend=mock_qpu,
+    )
+    dual = mgr.run_dual_stage(
+        qubo,
+        scenario=sc,
+        reps=2,
+        seed=0,
+        maxiter=30,
+        restarts=1,
+        shots=512,
+        save_params_path=str(params_file),
+    )
+
+    assert isinstance(dual, DualStageResult)
+    assert params_file.exists()
+    assert dual.sim_result["nfev"] > 0
+    assert dual.hw_result["nfev"] == 0
+    assert len(dual.sim_probabilities) == 2 ** len(qubo.Q)
+    assert len(dual.hw_probabilities) == 2 ** len(qubo.Q)
+
+    comp = dual.comparison_metrics
+    for key in [
+        "sim_expectation", "hw_expectation", "sim_hw_energy_gap",
+        "distribution_fidelity", "bitstring_overlap",
+        "sim_valid_sample_frac", "hw_valid_sample_frac",
+        "sim_feasible", "hw_feasible", "sim_cost", "hw_cost",
+        "sim_hop_count", "hw_hop_count",
+    ]:
+        assert key in comp
+    assert 0.0 <= comp["distribution_fidelity"] <= 1.000001
+    assert 0.0 <= comp["bitstring_overlap"] <= 1.000001
+
+    rows = dual.to_side_by_side_rows(scenario_name=sc["name"], seed=0)
+    assert len(rows) == 2
+    assert rows[0]["stage"] == "simulator_training"
+    assert rows[1]["stage"] == "hardware_execution"
+    assert rows[1]["nfev"] == 0
+
+
+def test_dual_stage_qbraid_parameter_transfer():
+    """Verify qBraid submission accepts optimal_theta directly without invoking optimizer."""
+    from qiskit.primitives import StatevectorSampler
+    from quantumflow.network import build_scenario, candidate_paths
+    from quantumflow.qubo_builder import build_qubo
+    from quantumflow.qaoa import train_qaoa_parameters, run_qaoa_qbraid
+    from quantumflow.evaluator import compare_simulator_vs_hardware
+
+    class _MockResult:
+        def __init__(self, counts):
+            self.data = type("_D", (), {"get_counts": lambda s: counts})()
+
+    class _MockJob:
+        id = "mock-qb-dual-1"
+        def __init__(self, qc, shots):
+            pub = StatevectorSampler().run([qc], shots=shots).result()[0]
+            self._counts = pub.data.meas.get_counts()
+        def result(self):
+            return _MockResult(self._counts)
+
+    class _MockDevice:
+        id = "mock:qbraid:qir"
+        profile = {"max_shots": 1000}
+        def run(self, qc, shots=500):
+            return _MockJob(qc, shots)
+
+    sc = build_scenario("normal", seed=0, n_flows=2)
+    cands = candidate_paths(sc["G"], sc["flows"], k=2)
+    qubo = build_qubo(sc["G"], sc["flows"], cands)
+
+    sim_res = train_qaoa_parameters(qubo, reps=2, seed=0, maxiter=25, restarts=1, shots=512)
+    assert sim_res["nfev"] > 0
+
+    qb_res = run_qaoa_qbraid(
+        qubo,
+        reps=2,
+        seed=0,
+        shots=512,
+        device=_MockDevice(),
+        optimal_theta=sim_res["optimal_theta"],
+    )
+    assert qb_res["nfev"] == 0
+    assert qb_res["job_id"] == "mock-qb-dual-1"
+
+    comp = compare_simulator_vs_hardware(sim_res, qb_res, scenario=sc, lnorm=qubo.lnorm)
+    assert comp["distribution_fidelity"] > 0.85
+
+
+def test_dual_stage_scenarios_json_schema():
+    """Verify benchmark runner emits simulator_output and hardware_output for every scenarios.json case."""
+    import os
+    from quantumflow.benchmark import run_dual_stage_scenarios_json
+
+    json_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "scenarios.json"))
+    solver_rows, pair_rows = run_dual_stage_scenarios_json(
+        json_path=json_path,
+        k=2,
+        reps=1,
+        seeds=[0],
+        maxiter=15,
+        restarts=1,
+        shots=256,
+    )
+    assert len(pair_rows) == 3
+    ids = {r["scenario_id"] for r in pair_rows}
+    assert ids == {"scenario_normal", "scenario_surge", "scenario_nsfnet"}
+
+    for pr in pair_rows:
+        for col in [
+            "simulator_output_cost", "simulator_output_avg_latency", "simulator_output_hop_count",
+            "simulator_output_feasible", "simulator_output_time_s",
+            "hardware_output_cost", "hardware_output_avg_latency", "hardware_output_hop_count",
+            "hardware_output_feasible", "hardware_output_time_s",
+            "sim_hw_energy_gap", "distribution_fidelity",
+        ]:
+            assert col in pr
+
+    hw_rows = [r for r in solver_rows if r["solver"] == "QAOA (Hardware)"]
+    sim_rows = [r for r in solver_rows if r["solver"] == "QAOA"]
+    assert len(hw_rows) == 3
+    assert len(sim_rows) == 3
+
+
 
 

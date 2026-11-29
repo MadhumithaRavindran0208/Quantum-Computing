@@ -239,3 +239,178 @@ def build_benchmark_result(rows: List[Dict[str, Any]], scenario_name: str = "cus
             },
         )
     return BenchmarkResult(scenario_name=scenario_name, metrics=metrics_map)
+
+
+def compute_hop_counts(paths: Any) -> Dict[str, float]:
+    """Compute total and average hop count for decoded routing paths."""
+    if not paths:
+        return {"total_hops": 0, "avg_hops": 0.0}
+    if isinstance(paths, dict):
+        seq = [v.nodes if hasattr(v, "nodes") else v for v in paths.values()]
+    else:
+        seq = list(paths)
+    if not seq:
+        return {"total_hops": 0, "avg_hops": 0.0}
+    hops = [max(0, len(p) - 1) for p in seq if p]
+    if not hops:
+        return {"total_hops": 0, "avg_hops": 0.0}
+    return {"total_hops": int(sum(hops)), "avg_hops": float(sum(hops) / len(hops))}
+
+
+def _extract_qaoa_fields(res: Any) -> Dict[str, Any]:
+    """Normalize dict or QAOAResult fields uniformly for simulator-vs-hardware comparison."""
+    if isinstance(res, dict):
+        probs = np.asarray(res.get("probs", res.get("probabilities", [])), dtype=float)
+        expectation = float(res.get("expectation", res.get("expected_energy", 0.0)))
+        paths = res.get("paths", res.get("decoded_paths"))
+        valid_frac = float(res.get("valid_sample_frac", 0.0))
+        approx_ratio = res.get("approx_ratio")
+        p_ground = float(res.get("p_ground", 0.0))
+        time_s = float(res.get("time_s", res.get("execution_time_s", 0.0)))
+        strict_feas = bool(res.get("is_strictly_feasible", paths is not None))
+        E = res.get("E", res.get("all_energies"))
+        chosen = res.get("chosen", res.get("chosen_int"))
+    else:
+        probs = np.asarray(getattr(res, "probabilities", []), dtype=float)
+        expectation = float(getattr(res, "expected_energy", 0.0))
+        paths = getattr(res, "decoded_paths", None)
+        valid_frac = float(getattr(res, "valid_sample_frac", 0.0))
+        approx_ratio = None
+        p_ground = float(getattr(res, "p_ground", 0.0))
+        time_s = float(getattr(res, "execution_time_s", 0.0))
+        strict_feas = bool(getattr(res, "is_strictly_feasible", paths is not None))
+        E = getattr(res, "all_energies", None)
+        chosen = getattr(res, "chosen_int", None)
+
+    if probs.size > 0 and probs.sum() > 0:
+        probs = probs / probs.sum()
+
+    if approx_ratio is None:
+        if E is not None and chosen is not None:
+            e_arr = np.asarray(E, dtype=float)
+            e_min, e_max = float(e_arr.min()), float(e_arr.max())
+            denom = e_max - e_min
+            approx_ratio = float((e_max - e_arr[int(chosen)]) / denom) if denom > 1e-9 else 1.0
+        else:
+            approx_ratio = 0.0
+
+    return {
+        "probs": probs,
+        "expectation": expectation,
+        "paths": paths,
+        "valid_sample_frac": valid_frac,
+        "approx_ratio": float(approx_ratio),
+        "p_ground": p_ground,
+        "time_s": time_s,
+        "strict_feasible": strict_feas,
+    }
+
+
+def _evaluate_stage_metrics(stage: Dict[str, Any], scenario: Any, lnorm_override: Optional[float] = None) -> Dict[str, Any]:
+    """Compute cost, latency, feasibility, and hop count for a single execution stage."""
+    paths = stage["paths"]
+    hop_info = compute_hop_counts(paths)
+    if scenario is not None and paths is not None:
+        if isinstance(scenario, dict):
+            G = scenario.get("G", scenario.get("topology"))
+            flows = scenario.get("flows", [])
+            lnorm = lnorm_override or scenario.get("lnorm")
+            mu = scenario.get("mu", DEFAULT_MU)
+            lam2 = scenario.get("lam2", DEFAULT_LAM2)
+        else:
+            G = getattr(scenario, "G", None)
+            flows = getattr(scenario, "flows", [])
+            lnorm = lnorm_override or getattr(scenario, "lnorm", None)
+            mu = getattr(scenario, "mu", DEFAULT_MU)
+            lam2 = getattr(scenario, "lam2", DEFAULT_LAM2)
+        if G is not None and flows:
+            if not lnorm:
+                all_lat = [
+                    sum(float(G.edges[e].get("lat", G.edges[e].get("latency", 5.0))) for e in path_edges(p))
+                    for p in paths
+                ]
+                lnorm = max(all_lat) if all_lat and max(all_lat) > 0 else 1.0
+            ev = evaluate(G, flows, paths, lnorm, mu=mu, lam2=lam2)
+            return {
+                "feasible": bool(ev["feasible"]),
+                "total_cost": float(ev["total_cost"]),
+                "avg_latency": float(ev["avg_latency"]),
+                "hop_count": hop_info["avg_hops"],
+                "total_hops": hop_info["total_hops"],
+            }
+    return {
+        "feasible": bool(stage["strict_feasible"] and paths is not None),
+        "total_cost": float("nan"),
+        "avg_latency": float("nan"),
+        "hop_count": hop_info["avg_hops"],
+        "total_hops": hop_info["total_hops"],
+    }
+
+
+def compare_simulator_vs_hardware(
+    sim_result: Any,
+    hw_result: Any,
+    scenario: Optional[Any] = None,
+    lnorm: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Quantify the simulation-to-hardware gap across expectation energy, probability
+    distribution fidelity/overlap, valid-shot feasibility, routing cost, and hop counts.
+    """
+    sim = _extract_qaoa_fields(sim_result)
+    hw = _extract_qaoa_fields(hw_result)
+
+    p, q = sim["probs"], hw["probs"]
+    if p.size > 0 and p.size == q.size:
+        bhattacharyya = float(np.sum(np.sqrt(np.clip(p, 0.0, None) * np.clip(q, 0.0, None))))
+        distribution_fidelity = float(min(1.0, bhattacharyya ** 2))
+        bitstring_overlap = float(max(0.0, 1.0 - 0.5 * np.sum(np.abs(p - q))))
+    else:
+        distribution_fidelity = 0.0
+        bitstring_overlap = 0.0
+
+    sim_net = _evaluate_stage_metrics(sim, scenario, lnorm_override=lnorm)
+    hw_net = _evaluate_stage_metrics(hw, scenario, lnorm_override=lnorm)
+
+    sim_hw_energy_gap = float(hw["expectation"] - sim["expectation"])
+    approx_ratio_degradation = float(sim["approx_ratio"] - hw["approx_ratio"])
+    valid_sample_rate_gap = float(sim["valid_sample_frac"] - hw["valid_sample_frac"])
+
+    if not np.isnan(sim_net["total_cost"]) and not np.isnan(hw_net["total_cost"]):
+        cost_degradation = float(hw_net["total_cost"] - sim_net["total_cost"])
+    else:
+        cost_degradation = float("nan")
+
+    path_match = bool(sim["paths"] is not None and hw["paths"] is not None and sim["paths"] == hw["paths"])
+
+    return {
+        "sim_expectation": sim["expectation"],
+        "hw_expectation": hw["expectation"],
+        "sim_hw_energy_gap": sim_hw_energy_gap,
+        "abs_energy_gap": float(abs(sim_hw_energy_gap)),
+        "distribution_fidelity": distribution_fidelity,
+        "bitstring_overlap": bitstring_overlap,
+        "sim_p_ground": sim["p_ground"],
+        "hw_p_ground": hw["p_ground"],
+        "sim_approx_ratio": sim["approx_ratio"],
+        "hw_approx_ratio": hw["approx_ratio"],
+        "approx_ratio_degradation": approx_ratio_degradation,
+        "sim_valid_sample_frac": sim["valid_sample_frac"],
+        "hw_valid_sample_frac": hw["valid_sample_frac"],
+        "valid_sample_rate_gap": valid_sample_rate_gap,
+        "sim_feasible": sim_net["feasible"],
+        "hw_feasible": hw_net["feasible"],
+        "feasible_rate_delta": float(int(hw_net["feasible"]) - int(sim_net["feasible"])),
+        "sim_cost": sim_net["total_cost"],
+        "hw_cost": hw_net["total_cost"],
+        "cost_degradation": cost_degradation,
+        "sim_avg_latency": sim_net["avg_latency"],
+        "hw_avg_latency": hw_net["avg_latency"],
+        "sim_hop_count": sim_net["hop_count"],
+        "hw_hop_count": hw_net["hop_count"],
+        "sim_total_hops": sim_net["total_hops"],
+        "hw_total_hops": hw_net["total_hops"],
+        "path_match": path_match,
+        "sim_time_s": sim["time_s"],
+        "hw_time_s": hw["time_s"],
+    }

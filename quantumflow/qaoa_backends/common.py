@@ -4,8 +4,9 @@ CIT – IBM Qiskit Fall Fest 2026
 """
 
 from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Optional, Any
+from typing import List, Dict, Tuple, Optional, Any, Sequence
 from abc import ABC, abstractmethod
+import json
 import numpy as np
 from qiskit import QuantumCircuit
 from quantumflow.qubo_builder import Qubo
@@ -84,6 +85,42 @@ class QAOAResult:
             "seed": self.seed
         }
 
+    def export_parameters(self, filepath: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Export/serialize trained variational parameters for downstream hardware execution
+        without re-invoking the classical optimizer.
+        """
+        payload = {
+            "backend_name": self.backend_name,
+            "num_qubits": int(self.num_qubits),
+            "reps": int(self.reps),
+            "optimal_gamma": [float(g) for g in self.optimal_gamma],
+            "optimal_beta": [float(b) for b in self.optimal_beta],
+            "optimal_theta": [float(t) for t in self.optimal_theta] if self.optimal_theta else (
+                [float(b) for b in self.optimal_beta] + [float(g) for g in self.optimal_gamma]
+            ),
+            "expected_energy": float(self.expected_energy),
+            "seed": int(self.seed),
+        }
+        if filepath:
+            with open(filepath, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+        return payload
+
+    def export_bound_circuit_qasm(self) -> Optional[str]:
+        """Serialize the parameter-bound QAOA circuit as OpenQASM string if available."""
+        if self.circuit is None:
+            return None
+        try:
+            from qiskit.qasm3 import dumps
+            return dumps(self.circuit)
+        except Exception:
+            try:
+                from qiskit.qasm2 import dumps as dumps2
+                return dumps2(self.circuit)
+            except Exception:
+                return str(self.circuit.draw(output="text"))
+
 
 class BaseQAOABackend(ABC):
     """Abstract base class for QAOA optimization backends."""
@@ -92,15 +129,31 @@ class BaseQAOABackend(ABC):
         self.name = name
 
     @abstractmethod
+    def build_bound_circuit(
+        self,
+        qubo: Qubo,
+        reps: int = 3,
+        optimal_theta: Optional[Sequence[float]] = None,
+        optimal_gamma: Optional[Sequence[float]] = None,
+        optimal_beta: Optional[Sequence[float]] = None,
+        measure: bool = False,
+    ) -> QuantumCircuit:
+        """Build transpiled circuit bound with pre-trained variational parameters."""
+        pass
+
+    @abstractmethod
     def solve(
         self,
         qubo: Qubo,
-        reps: int = 2,
+        reps: int = 3,
         seed: int = 0,
         maxiter: int = 150,
         restarts: int = 1,
         shots: int = 2048,
-        optimizer: str = "COBYLA"
+        optimizer: str = "COBYLA",
+        optimal_theta: Optional[Sequence[float]] = None,
+        optimal_gamma: Optional[Sequence[float]] = None,
+        optimal_beta: Optional[Sequence[float]] = None,
     ) -> QAOAResult:
-        """Execute QAOA optimization and return unified QAOAResult."""
+        """Execute QAOA optimization (or inference-only if params provided) and return unified QAOAResult."""
         pass

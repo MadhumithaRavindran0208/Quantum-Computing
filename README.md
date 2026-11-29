@@ -145,10 +145,16 @@ Run the step-by-step notebook:
 jupyter notebook QuantumFlow_Demo.ipynb
 ```
 
-### 5. Real Quantum Hardware Execution (IBM Quantum & qBraid)
-To sample the optimized QAOA circuit on real IBM Quantum QPUs:
+### 5. Decoupled Dual-Stage Execution: Train on Simulator -> Run on Quantum Hardware
+To avoid QPU queue delays and cloud credit burn, QuantumFlow strictly separates classical parameter optimization (**Phase 1**) from bound-circuit QPU sampling (**Phase 2**):
+1. **Phase 1 (`train_qaoa_parameters` / `QuantumExecutionManager`)**: Runs multi-start COBYLA optimization locally on exact statevector simulation and exports trained angles (`optimal_gamma`, `optimal_beta`, `optimal_theta`) via `QAOAResult.export_parameters()`.
+2. **Phase 2 (`build_bound_circuit` / `run_qaoa_ibm` / `run_qaoa_qbraid`)**: Binds the trained angles onto a hardware-transpiled circuit with the optimizer bypassed (`nfev = 0`) and samples once on real IBM Quantum / qBraid hardware or `GenericBackendV2` offline emulation.
+3. **Simulation-to-Hardware Gap (`compare_simulator_vs_hardware`)**: Tracks `sim_hw_energy_gap`, `distribution_fidelity`, `bitstring_overlap`, routing cost degradation, hop counts, and feasible shot rates side-by-side.
+
+To sample the optimized circuit on real IBM Quantum QPUs (or test offline with `--mock-hardware`):
 ```bash
-python run_ibm.py --scenario normal --flows 3 --k 3 --token YOUR_IBM_TOKEN
+python run_ibm.py --scenario normal --flows 3 --k 3 --token YOUR_IBM_TOKEN --save-csv results/ibm_dual_stage.csv
+python run_ibm.py --scenario normal --flows 3 --k 3 --mock-hardware --save-params results/trained_params.json
 ```
 Or set the environment variable:
 ```bash
@@ -156,9 +162,9 @@ set IBM_QUANTUM_TOKEN=YOUR_IBM_TOKEN
 python run_ibm.py --scenario failure
 ```
 
-To run on qBraid cloud QPUs or simulators:
+To run dual-stage execution on qBraid cloud QPUs or simulators:
 ```bash
-python run_qbraid.py --scenario normal --flows 3 --k 3 --device qbraid:qbraid:sim:qir-sv --api-key YOUR_QBRAID_KEY
+python run_qbraid.py --scenario normal --flows 3 --k 3 --device qbraid:qbraid:sim:qir-sv --api-key YOUR_QBRAID_KEY --save-csv results/qbraid_dual_stage.csv
 ```
 
 ---
@@ -226,8 +232,9 @@ quantumflow/
 │   └── test_visualizer_and_app.py  # Plotly visualizer charts & live Streamlit AppTest UI suite
 │
 ├── results/                        # Pre-generated experimental benchmark data
-│   ├── benchmark.csv               # Raw multi-seed run rows
+│   ├── benchmark.csv               # Raw multi-seed + Dual-Stage Simulator/Hardware rows & cols
 │   ├── summary.csv                 # Aggregated metrics by scenario & solver
+│   ├── dual_stage_scenarios.csv    # Canonical scenarios.json Simulator vs Hardware comparison table
 │   └── scaling.csv                 # Problem scaling study data (9 to 15 qubits)
 │
 └── data/                           # Pre-defined test scenarios

@@ -16,12 +16,12 @@ import pandas as pd
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 
 from quantumflow.network_model import build_scenario
-from quantumflow.benchmark import run_instance, SOLVERS
+from quantumflow.benchmark import run_instance, run_dual_stage_scenarios_json, SOLVERS
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description="QuantumFlow Unified Benchmark Suite")
-    parser.add_argument("--seeds", type=int, default=5, help="Number of independent random seeds")
+    parser.add_argument("--seeds", type=int, default=3, help="Number of independent random seeds")
     parser.add_argument("--flows", type=int, default=4, help="Number of concurrent traffic flows")
     parser.add_argument("--k", type=int, default=3, help="Candidate paths per flow")
     parser.add_argument("--reps", type=int, default=3, help="QAOA circuit depth p (layers)")
@@ -34,6 +34,12 @@ def parse_args():
                         help="Scenarios to evaluate")
     parser.add_argument("--scenario", type=str, default=None,
                         help="Single scenario override ('all' or normal/surge/failure/multi_failure)")
+    parser.add_argument("--scenarios-json", type=str, default="data/scenarios.json",
+                        help="JSON scenario suite for dual-stage Simulator vs Hardware benchmarks")
+    parser.add_argument("--dual-stage", dest="dual_stage", action="store_true", default=True,
+                        help="Include decoupled Phase-1 Simulator vs Phase-2 Hardware comparisons")
+    parser.add_argument("--no-dual-stage", dest="dual_stage", action="store_false",
+                        help="Skip Phase-2 hardware emulation")
     parser.add_argument("--scaling", action="store_true", help="Also execute flow scaling sweep (3..5 flows)")
     parser.add_argument("--output-dir", type=str, default="results", help="Directory for output CSVs")
     args = parser.parse_args()
@@ -47,12 +53,19 @@ def parse_args():
 
 def main():
     args = parse_args()
+    repo_root = os.path.abspath(os.path.dirname(__file__))
+    if not os.path.isabs(args.output_dir):
+        args.output_dir = os.path.join(repo_root, args.output_dir)
+    if args.scenarios_json and not os.path.exists(args.scenarios_json):
+        alt_json = os.path.join(repo_root, args.scenarios_json)
+        if os.path.exists(alt_json):
+            args.scenarios_json = alt_json
     os.makedirs(args.output_dir, exist_ok=True)
 
     print("=" * 80)
     print(" QUANTUMFLOW: Unified Hybrid Quantum-Classical Network Rerouting Engine")
     print(" CIT – IBM Qiskit Fall Fest 2026")
-    print(f" Backend: {args.backend} | Reps: {args.reps} | Seeds: {args.seeds} | Flows: {args.flows}")
+    print(f" Backend: {args.backend} | Reps: {args.reps} | Seeds: {args.seeds} | Dual-Stage: {args.dual_stage}")
     print("=" * 80)
 
     all_rows = []
@@ -71,11 +84,36 @@ def main():
                 maxiter=args.maxiter,
                 restarts=args.restarts,
                 backend=args.backend,
-                shots=args.shots
+                shots=args.shots,
+                dual_stage=args.dual_stage,
             )
             all_rows.extend(rows)
             dt = time.perf_counter() - t_s
             print(f"  [Seed {s}] Finished in {dt:.2f}s ({len(rows)} solver evaluations)")
+
+    # Include every canonical scenario defined in data/scenarios.json
+    if args.scenarios_json and os.path.exists(args.scenarios_json):
+        print(f"\n--- Running Canonical Scenarios from {args.scenarios_json} ---")
+        json_solver_rows, pair_rows = run_dual_stage_scenarios_json(
+            json_path=args.scenarios_json,
+            k=args.k,
+            reps=args.reps,
+            seeds=range(args.seeds),
+            maxiter=args.maxiter,
+            restarts=args.restarts,
+            shots=args.shots,
+        )
+        all_rows.extend(json_solver_rows)
+        dual_df = pd.DataFrame(pair_rows)
+        dual_path = os.path.join(args.output_dir, "dual_stage_scenarios.csv")
+        dual_df.to_csv(dual_path, index=False)
+        print(f"Dual-stage Simulator vs Hardware scenario results saved to: {dual_path}")
+        print(dual_df[[
+            "scenario_id", "seed", "simulator_output_cost", "hardware_output_cost",
+            "simulator_output_hop_count", "hardware_output_hop_count",
+            "simulator_output_feasible", "hardware_output_feasible",
+            "sim_hw_energy_gap", "distribution_fidelity",
+        ]].to_string(index=False))
 
     # Save detailed benchmark CSV
     df = pd.DataFrame(all_rows)
@@ -84,8 +122,15 @@ def main():
     print(f"\nDetailed benchmark results saved to: {bench_path}")
 
     # Compute and display aggregated summary table
-    cols = ["avg_latency", "worst_latency", "max_util", "util_variance", "total_cost", "feasible", "time_s"]
-    summary = df.groupby(["scenario", "solver"], sort=False)[cols].mean(numeric_only=True).round(3)
+    candidate_cols = [
+        "avg_latency", "worst_latency", "hop_count", "max_util", "util_variance",
+        "total_cost", "feasible", "time_s",
+        "simulator_output_cost", "simulator_output_latency", "simulator_output_hop_count", "simulator_output_time_s",
+        "hardware_output_cost", "hardware_output_latency", "hardware_output_hop_count", "hardware_output_time_s",
+        "sim_hw_energy_gap", "distribution_fidelity",
+    ]
+    cols = [c for c in candidate_cols if c in df.columns]
+    summary = df.groupby(["scenario", "solver"], sort=False)[cols].mean(numeric_only=True).round(4)
     sum_path = os.path.join(args.output_dir, "summary.csv")
     summary.to_csv(sum_path)
     print(f"Aggregated summary saved to: {sum_path}\n")

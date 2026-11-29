@@ -1,62 +1,128 @@
-"""Run QuantumFlow on a real IBM Quantum backend (Open Plan / Qiskit Runtime).
+"""Run QuantumFlow Dual-Stage QAOA on IBM Quantum hardware (Train on Simulator -> Sample on QPU).
 
 Example:
     py run_ibm.py --scenario normal --flows 3 --k 3 --token YOUR_IBM_TOKEN
-    set IBM_QUANTUM_TOKEN=YOUR_IBM_TOKEN && py run_ibm.py --scenario failure
+    set IBM_QUANTUM_TOKEN=YOUR_IBM_TOKEN && py run_ibm.py --scenario failure --save-csv results/ibm_dual_stage.csv
 """
 import argparse
 import os
 import pandas as pd
-from quantumflow.network import build_scenario
+from quantumflow.network import build_scenario, candidate_paths
+from quantumflow.qubo_builder import build_qubo
+from quantumflow.hardware_interface import QuantumExecutionManager, ExecutionMode
 from quantumflow.benchmark import run_instance
-from quantumflow.qaoa import run_qaoa_ibm
-from quantumflow.metrics import evaluate
+from quantumflow.metrics import evaluate, compute_hop_counts
+
 
 def main():
-    ap = argparse.ArgumentParser(description="Run QuantumFlow QAOA on IBM Quantum hardware")
+    ap = argparse.ArgumentParser(description="Run QuantumFlow Dual-Stage QAOA on IBM Quantum hardware")
     ap.add_argument("--scenario", default="normal", choices=["normal", "surge", "failure", "multi_failure"])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--flows", type=int, default=3)
     ap.add_argument("--k", type=int, default=3)
-    ap.add_argument("--reps", type=int, default=2)
-    ap.add_argument("--maxiter", type=int, default=100)
+    ap.add_argument("--reps", type=int, default=3)
+    ap.add_argument("--maxiter", type=int, default=150)
     ap.add_argument("--shots", type=int, default=2048)
     ap.add_argument("--token", default=os.environ.get("IBM_QUANTUM_TOKEN"))
     ap.add_argument("--channel", default=None, help="Optional IBM channel (e.g. ibm_quantum_platform or ibm_cloud)")
     ap.add_argument("--instance", default=None, help="Optional IBM Cloud CRN / instance")
     ap.add_argument("--backend", default=None, help="Backend name (defaults to least_busy real QPU)")
+    ap.add_argument("--mock-hardware", action="store_true", help="Run Stage 2 on offline GenericBackendV2 QPU emulator")
+    ap.add_argument("--save-params", default=None, help="Optional JSON path to save trained QAOA parameters")
+    ap.add_argument("--save-csv", default=None, help="Optional CSV path to save side-by-side Simulator vs Hardware outputs")
     args = ap.parse_args()
 
     sc = build_scenario(args.scenario, args.seed, args.flows)
-    rows, art = run_instance(sc, k=args.k, reps=args.reps, seed=args.seed, maxiter=args.maxiter, restarts=3)
-
-    print("Optimised locally; submitting compiled QAOA circuit to IBM Quantum...")
-    ibm = run_qaoa_ibm(
-        art["qubo"], reps=args.reps, seed=args.seed, shots=args.shots,
-        token=args.token, channel=args.channel, instance=args.instance,
-        backend_name=args.backend, sim_result=art["qaoa"],
+    baseline_rows, _ = run_instance(
+        sc,
+        k=args.k,
+        reps=args.reps,
+        seed=args.seed,
+        maxiter=args.maxiter,
+        restarts=3,
+        solvers=["Dijkstra", "Greedy", "MILP", "Exact"],
     )
 
-    ibm_row = dict(scenario=sc["name"], seed=args.seed, n_flows=len(sc["flows"]),
-                   solver=f"QAOA (IBM: {ibm['backend_name']})", time_s=ibm["time_s"])
-    if ibm["paths"] is None:
-        ibm_row.update(feasible=False, no_valid_sample=True)
-    else:
-        ibm_row.update(evaluate(sc["G"], sc["flows"], ibm["paths"], art["qubo"].lnorm), no_valid_sample=False)
-    rows.append(ibm_row)
+    cands = candidate_paths(sc["G"], sc["flows"], k=args.k)
+    q = build_qubo(sc["G"], sc["flows"], cands)
 
-    print(f"\nIBM Backend : {ibm['backend_name']}")
-    print(f"IBM Job ID  : {ibm['job_id']}")
-    print(f"ISA Depth   : {ibm['depth']}  |  Valid-sample frac: {ibm['valid_sample_frac']:.1%}  |  P(ground): {ibm['p_ground']:.4f}\n")
+    exec_target = None if args.mock_hardware else ExecutionMode.IBM_HARDWARE
+    mgr = QuantumExecutionManager(
+        mode=ExecutionMode.DUAL_STAGE,
+        backend_name=args.backend,
+        training_backend=ExecutionMode.STATEVECTOR,
+        execution_backend=exec_target,
+    )
+
+    print("[Phase 1] Optimizing QAOA variational parameters locally on exact statevector simulator...")
+    dual = mgr.run_dual_stage(
+        q,
+        scenario=sc,
+        reps=args.reps,
+        seed=args.seed,
+        maxiter=args.maxiter,
+        restarts=3,
+        shots=args.shots,
+        ibm_token=args.token,
+        ibm_channel=args.channel,
+        ibm_instance=args.instance,
+        ibm_backend_name=args.backend,
+        save_params_path=args.save_params,
+    )
+
+    sim, hw, comp = dual.sim_result, dual.hw_result, dual.comparison_metrics
+    print(f"  Simulator Expect E : {sim['expectation']:.6f}  |  Optimizer nfev: {sim['nfev']}")
+    print(f"  Trained theta      : {[round(x, 4) for x in dual.trained_parameters['optimal_theta']]}")
+    print(f"  Simulator Cost     : {comp['sim_cost']:.4f}  |  Feasible: {comp['sim_feasible']}")
+
+    print(f"\n[Phase 2] Bound & transpiled circuit submitted to {dual.execution_backend} (optimizer bypassed, nfev=0)...")
+    print(f"  Backend    : {hw.get('backend_name', dual.execution_backend)}")
+    print(f"  Job ID     : {hw.get('job_id', 'local_emulator')}")
+    print(f"  ISA Depth  : {hw.get('depth', 0)}  |  HW Valid-sample frac: {hw['valid_sample_frac']:.1%}  |  HW P(ground): {hw['p_ground']:.4f}")
+    print(f"  Energy Gap : {comp['sim_hw_energy_gap']:+.6f}  |  Fidelity: {comp['distribution_fidelity']:.4f}  |  Bitstring Overlap: {comp['bitstring_overlap']:.4f}\n")
+
+    side_rows = dual.to_side_by_side_rows(scenario_name=sc["name"], seed=args.seed)
+    all_rows = list(baseline_rows)
+    for r in side_rows:
+        stage_label = "QAOA Simulator" if r["stage"] == "simulator_training" else f"QAOA IBM ({r['backend']})"
+        stage_paths = sim["paths"] if r["stage"] == "simulator_training" else hw["paths"]
+        ev_extra = (
+            evaluate(sc["G"], sc["flows"], stage_paths, q.lnorm)
+            if stage_paths is not None
+            else {"avg_latency": float("nan"), "worst_latency": float("nan"), "max_util": float("nan"), "total_cost": float("nan"), "feasible": False}
+        )
+        all_rows.append({
+            "scenario": sc["name"],
+            "seed": args.seed,
+            "n_flows": len(sc["flows"]),
+            "solver": stage_label,
+            "hop_count": compute_hop_counts(stage_paths)["avg_hops"],
+            "time_s": r["time_s"],
+            "no_valid_sample": stage_paths is None,
+            **ev_extra,
+        })
 
     cols = ["solver", "avg_latency", "worst_latency", "max_util", "total_cost", "feasible", "time_s"]
-    df = pd.DataFrame(rows)
+    df = pd.DataFrame(all_rows)
     print(df[[c for c in cols if c in df.columns]].to_string(index=False))
 
-    if ibm["paths"] is not None:
-        print("\nIBM QPU routing plan:")
-        for i, ((s, t, d), p) in enumerate(zip(sc["flows"], ibm["paths"])):
+    print("\nSide-by-Side Dual-Stage Summary:")
+    print(pd.DataFrame(side_rows).to_string(index=False))
+
+    if args.save_csv:
+        pd.DataFrame(side_rows).to_csv(args.save_csv, index=False)
+        print(f"\nSaved side-by-side comparison CSV to {args.save_csv}")
+
+    if sim["paths"] is not None:
+        print("\nSimulator Optimal Routing Plan:")
+        for i, ((s, t, d), p) in enumerate(zip(sc["flows"], sim["paths"])):
             print(f"  Flow {i} ({s} -> {t}, demand {d}): {' -> '.join(map(str, p))}")
+
+    if hw["paths"] is not None:
+        print(f"\nHardware Routing Plan ({dual.execution_backend}):")
+        for i, ((s, t, d), p) in enumerate(zip(sc["flows"], hw["paths"])):
+            print(f"  Flow {i} ({s} -> {t}, demand {d}): {' -> '.join(map(str, p))}")
+
 
 if __name__ == "__main__":
     main()

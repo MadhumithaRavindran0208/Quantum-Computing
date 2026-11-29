@@ -12,7 +12,7 @@ Preserves the explicit quantum gate construction from Source A:
 """
 
 import time
-from typing import Dict, List, Tuple, Optional, Any
+from typing import Dict, List, Tuple, Optional, Any, Sequence
 import numpy as np
 import scipy.optimize as opt
 from qiskit import QuantumCircuit
@@ -67,6 +67,35 @@ class CustomQAOABackend(BaseQAOABackend):
 
         return qc, gamma, beta
 
+    def build_bound_circuit(
+        self,
+        qubo: Qubo,
+        reps: int = 3,
+        optimal_theta: Optional[Sequence[float]] = None,
+        optimal_gamma: Optional[Sequence[float]] = None,
+        optimal_beta: Optional[Sequence[float]] = None,
+        measure: bool = False,
+    ) -> QuantumCircuit:
+        """Bind pre-trained variational parameters directly onto Custom QAOA circuit."""
+        cost_op, _ = to_ising(qubo)
+        qc, gamma_params, beta_params = self.build_circuit(cost_op, qubo.num_variables, reps)
+        if optimal_gamma is not None and optimal_beta is not None:
+            g_vals, b_vals = list(optimal_gamma), list(optimal_beta)
+        elif optimal_theta is not None:
+            # optimal_theta from QAOAResult uses [beta_0..beta_{p-1}, gamma_0..gamma_{p-1}]
+            b_vals = list(optimal_theta[:reps])
+            g_vals = list(optimal_theta[reps:])
+        else:
+            raise ValueError("Must supply either (optimal_gamma, optimal_beta) or optimal_theta.")
+        binding = {}
+        for idx in range(reps):
+            binding[gamma_params[idx]] = float(g_vals[idx])
+            binding[beta_params[idx]] = float(b_vals[idx])
+        bound_qc = qc.assign_parameters(binding)
+        if measure:
+            bound_qc.measure_all()
+        return bound_qc
+
     def solve(
         self,
         qubo: Qubo,
@@ -75,7 +104,10 @@ class CustomQAOABackend(BaseQAOABackend):
         maxiter: int = 150,
         restarts: int = 1,
         shots: int = 2048,
-        optimizer: str = "COBYLA"
+        optimizer: str = "COBYLA",
+        optimal_theta: Optional[Sequence[float]] = None,
+        optimal_gamma: Optional[Sequence[float]] = None,
+        optimal_beta: Optional[Sequence[float]] = None,
     ) -> QAOAResult:
         t0 = time.perf_counter()
         n = qubo.num_variables
@@ -89,60 +121,74 @@ class CustomQAOABackend(BaseQAOABackend):
         # Compute full energy spectrum for exact evaluation
         all_energies = qubo.compute_all_energies() if n <= 20 else None
 
-        best_res = None
-        best_history: List[float] = []
-        total_nfev = 0
+        # Inference-only path when pre-trained parameters are provided
+        if (optimal_gamma is not None and optimal_beta is not None) or optimal_theta is not None:
+            if optimal_gamma is not None and optimal_beta is not None:
+                best_g = [float(x) for x in optimal_gamma]
+                best_b = [float(x) for x in optimal_beta]
+            else:
+                best_b = [float(x) for x in optimal_theta[:reps]]
+                best_g = [float(x) for x in optimal_theta[reps:]]
 
-        # Run classical optimization with adiabatic linear-ramp warm-start and optional restarts
-        ramp_dts = [0.4, 0.7, 0.55]
-        for restart_idx in range(max(1, restarts)):
-            trace: List[float] = []
+            optimal_qc = self.build_bound_circuit(qubo, reps=reps, optimal_gamma=best_g, optimal_beta=best_b, measure=False)
+            final_sv = Statevector(optimal_qc)
+            probs = final_sv.probabilities()
+            exp_energy = float(final_sv.expectation_value(cost_op).real) + ising_offset
+            t_opt = time.perf_counter() - t0
+            total_nfev = 0
+            best_history = [exp_energy]
+            best_x = np.asarray(best_g + best_b, dtype=float)
+        else:
+            best_res = None
+            best_history = []
+            total_nfev = 0
 
-            # Initialize [gamma_0..gamma_{p-1}, beta_0..beta_{p-1}] via linear ramp schedule
-            dt = ramp_dts[restart_idx % len(ramp_dts)]
-            init_gamma, init_beta = linear_ramp_schedule(reps, dt=dt)
-            if restart_idx >= 2:
-                init_gamma = init_gamma + param_rng.normal(0.0, 0.08, reps)
-                init_beta = init_beta + param_rng.normal(0.0, 0.08, reps)
-            x0 = np.concatenate([init_gamma, init_beta])
+            # Run classical optimization with adiabatic linear-ramp warm-start and optional restarts
+            ramp_dts = [0.4, 0.7, 0.55]
+            for restart_idx in range(max(1, restarts)):
+                trace: List[float] = []
 
-            def objective(params: np.ndarray) -> float:
-                binding = {}
-                for idx in range(reps):
-                    binding[gamma_params[idx]] = params[idx]
-                    binding[beta_params[idx]] = params[reps + idx]
+                dt = ramp_dts[restart_idx % len(ramp_dts)]
+                init_gamma, init_beta = linear_ramp_schedule(reps, dt=dt)
+                if restart_idx >= 2:
+                    init_gamma = init_gamma + param_rng.normal(0.0, 0.08, reps)
+                    init_beta = init_beta + param_rng.normal(0.0, 0.08, reps)
+                x0 = np.concatenate([init_gamma, init_beta])
 
-                bound_qc = qc.assign_parameters(binding)
-                sv = Statevector(bound_qc)
-                # Compute expectation value <psi|H_C|psi>
-                exp_val = float(sv.expectation_value(cost_op).real) + ising_offset
-                trace.append(exp_val)
-                return exp_val
+                def objective(params: np.ndarray) -> float:
+                    binding = {}
+                    for idx in range(reps):
+                        binding[gamma_params[idx]] = params[idx]
+                        binding[beta_params[idx]] = params[reps + idx]
 
-            opt_name = optimizer.upper()
-            options = {"maxiter": maxiter}
-            if opt_name == "COBYLA":
-                options["rhobeg"] = 0.25
-            elif opt_name == "SLSQP":
-                options["ftol"] = 1e-4
+                    bound_qc = qc.assign_parameters(binding)
+                    sv = Statevector(bound_qc)
+                    exp_val = float(sv.expectation_value(cost_op).real) + ising_offset
+                    trace.append(exp_val)
+                    return exp_val
 
-            res = opt.minimize(objective, x0=x0, method=opt_name, options=options)
-            total_nfev += getattr(res, "nfev", len(trace))
+                opt_name = optimizer.upper()
+                options = {"maxiter": maxiter}
+                if opt_name == "COBYLA":
+                    options["rhobeg"] = 0.25
+                elif opt_name == "SLSQP":
+                    options["ftol"] = 1e-4
 
-            if best_res is None or res.fun < best_res.fun:
-                best_res = res
-                best_history = trace
+                res = opt.minimize(objective, x0=x0, method=opt_name, options=options)
+                total_nfev += getattr(res, "nfev", len(trace))
 
-        # Evaluate final statevector probabilities
-        final_binding = {}
-        for idx in range(reps):
-            final_binding[gamma_params[idx]] = best_res.x[idx]
-            final_binding[beta_params[idx]] = best_res.x[reps + idx]
+                if best_res is None or res.fun < best_res.fun:
+                    best_res = res
+                    best_history = trace
 
-        optimal_qc = qc.assign_parameters(final_binding)
-        final_sv = Statevector(optimal_qc)
-        probs = final_sv.probabilities()
-        t_opt = time.perf_counter() - t0
+            best_x = best_res.x
+            best_g = best_x[:reps].tolist()
+            best_b = best_x[reps:].tolist()
+            optimal_qc = self.build_bound_circuit(qubo, reps=reps, optimal_gamma=best_g, optimal_beta=best_b, measure=False)
+            final_sv = Statevector(optimal_qc)
+            probs = final_sv.probabilities()
+            exp_energy = float(best_res.fun)
+            t_opt = time.perf_counter() - t0
 
         # Sample measurement shots using centralized sampling engine
         sampling_res = sample_measurement_shots(
@@ -169,9 +215,9 @@ class CustomQAOABackend(BaseQAOABackend):
             backend_name=self.name,
             num_qubits=n,
             reps=reps,
-            optimal_gamma=best_res.x[:reps].tolist(),
-            optimal_beta=best_res.x[reps:].tolist(),
-            expected_energy=float(best_res.fun),
+            optimal_gamma=best_g,
+            optimal_beta=best_b,
+            expected_energy=exp_energy,
             best_energy=float(sampling_res.best_energy),
             history=best_history,
             nfev=total_nfev,
@@ -190,5 +236,5 @@ class CustomQAOABackend(BaseQAOABackend):
             probabilities=probs,
             all_energies=all_energies,
             circuit=optimal_qc,
-            optimal_theta=best_res.x[reps:].tolist() + best_res.x[:reps].tolist(),
+            optimal_theta=best_b + best_g,
         )

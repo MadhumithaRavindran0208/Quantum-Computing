@@ -36,10 +36,11 @@ from quantumflow.baselines import (
     DijkstraRouter, CongestionAwareRouter, MILPRouter, BaselineResult
 )
 from quantumflow.evaluator import (
-    evaluate, RoutingEvaluator, SolutionMetrics, BenchmarkResult, build_benchmark_result
+    evaluate, RoutingEvaluator, SolutionMetrics, BenchmarkResult, build_benchmark_result,
+    compare_simulator_vs_hardware, compute_hop_counts,
 )
 from quantumflow.benchmark import run_instance, SOLVERS
-from quantumflow.hardware_interface import QuantumExecutionManager, ExecutionMode
+from quantumflow.hardware_interface import QuantumExecutionManager, ExecutionMode, DualStageResult
 
 __all__ = [
     "ExperimentReproducibility",
@@ -88,8 +89,11 @@ __all__ = [
     "SolutionMetrics",
     "BenchmarkResult",
     "build_benchmark_result",
+    "compare_simulator_vs_hardware",
+    "compute_hop_counts",
     "run_instance",
     "SOLVERS",
     "QuantumExecutionManager",
     "ExecutionMode",
+    "DualStageResult",
 ]

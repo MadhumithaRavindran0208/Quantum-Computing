@@ -54,3 +54,76 @@ def test_factory_backend_selector():
 
     with pytest.raises(ValueError):
         get_qaoa_backend("invalid_backend_name")
+
+
+def test_pretrained_parameter_transfer_bypasses_optimizer(tmp_path):
+    """Verify both backends accept trained angles without re-invoking optimizer (nfev == 0)."""
+    from quantumflow.network_model import build_scenario, candidate_paths
+    from quantumflow.qubo_builder import build_qubo
+    from quantumflow.qaoa_backends import build_bound_circuit
+
+    sc = build_scenario("normal", seed=0, n_flows=2)
+    cands = candidate_paths(sc["G"], sc["flows"], k=2)
+    qubo = build_qubo(sc["G"], sc["flows"], cands)
+
+    for b_name in ("custom", "ansatz"):
+        backend = get_qaoa_backend(b_name)
+        trained = backend.solve(qubo, reps=2, seed=0, maxiter=30, restarts=1, shots=256)
+        assert trained.nfev > 0
+
+        params_path = tmp_path / f"{b_name}_params.json"
+        exported = trained.export_parameters(filepath=str(params_path))
+        assert params_path.exists()
+        assert len(exported["optimal_theta"]) == 4
+        assert trained.export_bound_circuit_qasm()
+
+        bound_qc = build_bound_circuit(
+            qubo, reps=2, backend=b_name, optimal_theta=exported["optimal_theta"], measure=True
+        )
+        assert len(bound_qc.parameters) == 0
+        assert bound_qc.num_clbits == qubo.qubo_matrix.shape[0] if hasattr(qubo, "qubo_matrix") else bound_qc.num_clbits > 0
+
+        inf_theta = backend.solve(
+            qubo, reps=2, seed=0, shots=256, optimal_theta=exported["optimal_theta"]
+        )
+        inf_split = backend.solve(
+            qubo,
+            reps=2,
+            seed=0,
+            shots=256,
+            optimal_gamma=exported["optimal_gamma"],
+            optimal_beta=exported["optimal_beta"],
+        )
+        assert inf_theta.nfev == 0
+        assert inf_split.nfev == 0
+        assert abs(inf_theta.expected_energy - trained.expected_energy) < 1e-6
+        assert abs(inf_split.expected_energy - trained.expected_energy) < 1e-6
+
+
+def test_qaoa_solver_and_facade_decoupled_execution():
+    """Verify QAOASolver and facade run_qaoa support inference-only bound parameter transfer."""
+    from quantumflow.network_model import build_scenario, candidate_paths
+    from quantumflow.qubo_builder import build_qubo
+    from quantumflow.qaoa_solver import QAOASolver
+    from quantumflow.qaoa import train_qaoa_parameters, run_qaoa, build_bound_circuit
+
+    sc = build_scenario("normal", seed=1, n_flows=2)
+    cands = candidate_paths(sc["G"], sc["flows"], k=2)
+    qubo = build_qubo(sc["G"], sc["flows"], cands)
+
+    solver = QAOASolver(reps=2, max_iter=25, random_seed=1)
+    res_train = solver.solve(qubo, shots=256)
+    exported = QAOASolver.export_parameters(res_train)
+    bound_qc = solver.build_bound_circuit(qubo, res_train, measure=True)
+    assert len(bound_qc.parameters) == 0
+
+    res_infer = solver.solve(qubo, optimal_theta=exported["optimal_theta"], shots=256)
+    assert res_infer.nfev == 0
+    assert abs(res_infer.expected_energy - res_train.expected_energy) < 1e-6
+
+    sim_res = train_qaoa_parameters(qubo, reps=2, seed=1, maxiter=25, restarts=1, shots=256)
+    inf_res = run_qaoa(qubo, reps=2, seed=1, shots=256, optimal_theta=sim_res["optimal_theta"])
+    facade_qc = build_bound_circuit(qubo, reps=2, optimal_theta=sim_res["optimal_theta"], measure=True)
+    assert inf_res["nfev"] == 0
+    assert abs(inf_res["expectation"] - sim_res["expectation"]) < 1e-6
+    assert len(facade_qc.parameters) == 0

@@ -20,10 +20,11 @@ from quantumflow.network_model import (
     NetworkTopology, make_topology, create_topology_by_name, build_scenario, edge_key, path_edges
 )
 from quantumflow.benchmark import run_instance, SOLVERS
-from quantumflow.evaluator import evaluate, build_benchmark_result
+from quantumflow.evaluator import evaluate, build_benchmark_result, compare_simulator_vs_hardware, compute_hop_counts
+from quantumflow.hardware_interface import QuantumExecutionManager, ExecutionMode
 from quantumflow.visualizer import (
     plot_network_topology, plot_convergence_curve, plot_quantum_probabilities,
-    plot_metrics_comparison_bars, plot_radar_comparison
+    plot_sim_vs_hw_probabilities, plot_metrics_comparison_bars, plot_radar_comparison
 )
 
 # -----------------------------------------------------------------------------
@@ -89,12 +90,14 @@ with st.sidebar:
     n_qubits = n_flows * k_paths
     over_limit = n_qubits > 20
     st.caption(f"Estimated Qubits: {n_qubits} (Limit: 20)" + (" ⚠️ Over statevector limit!" if over_limit else ""))
+    dual_stage_chk = st.checkbox("Also emulate Phase-2 QPU Hardware", value=False, help="Run Phase-1 parameter training locally, then bind and sample on GenericBackendV2.")
     run_btn = st.button("🚀 Run All Solvers", type="primary", disabled=over_limit, width="stretch")
 
-    with st.expander("☁️ IBM Quantum Cloud (Open Plan)"):
+    with st.expander("☁️ Dual-Stage Hardware & IBM Quantum Cloud"):
         ibm_token = st.text_input("IBM Quantum API Token", type="password", help="Leave blank to use saved QiskitRuntimeService credentials or IBM_QUANTUM_TOKEN env var.")
         ibm_backend = st.text_input("Backend name (optional)", placeholder="auto: least_busy real QPU")
         ibm_btn = st.button("Sample QAOA on IBM QPU", disabled=over_limit, width="stretch")
+        mock_hw_btn = st.button("Compare Simulator vs Offline QPU Emulator", disabled=over_limit, width="stretch")
 
 
 # Big-stack execution wrapper to prevent thread stack overflows
@@ -127,21 +130,44 @@ if run_btn:
     with st.spinner("Executing QAOA and Classical Baselines..."):
         sc = build_scenario(scen, seed=int(seed), n_flows=n_flows, topology_name=topo_choice)
         rows, artifacts = execute_with_expanded_stack(
-            run_instance,
-            sc,
-            k_paths,
-            reps,
-            int(seed),
-            maxiter,
-            restarts,
-            backend_key,
-            shots
+            lambda: run_instance(
+                sc,
+                k=k_paths,
+                reps=reps,
+                seed=int(seed),
+                maxiter=maxiter,
+                restarts=restarts,
+                backend=backend_key,
+                shots=shots,
+                dual_stage=dual_stage_chk,
+            )
         )
-        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc, ibm_res=None)
+        dual_obj = artifacts.get("dual_stage")
+        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc, ibm_res=None, dual_stage_res=dual_obj)
     st.success("Optimization and comparative evaluation completed!")
 
+if mock_hw_btn:
+    with st.spinner("Phase 1: Training on Simulator -> Phase 2: Sampling Bound Circuit on QPU Emulator..."):
+        sc_obj = build_scenario(scen, seed=int(seed), n_flows=n_flows, topology_name=topo_choice)
+        rows, artifacts = execute_with_expanded_stack(
+            lambda: run_instance(
+                sc_obj,
+                k=k_paths,
+                reps=reps,
+                seed=int(seed),
+                maxiter=maxiter,
+                restarts=restarts,
+                backend=backend_key,
+                shots=shots,
+                dual_stage=True,
+            )
+        )
+        dual_obj = artifacts.get("dual_stage")
+        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc_obj, ibm_res=None, dual_stage_res=dual_obj)
+    st.success("Dual-Stage Simulator vs Hardware Emulation completed!")
+
 if ibm_btn:
-    with st.spinner("Optimizing locally and submitting job to IBM Quantum Hardware..."):
+    with st.spinner("Phase 1: Optimizing locally -> Phase 2: Sampling bound circuit on IBM Quantum Hardware..."):
         try:
             from quantumflow.qaoa import run_qaoa_ibm
 
@@ -171,17 +197,21 @@ if ibm_btn:
                     sim_result=sim_qa,
                 )
             )
+            comp = compare_simulator_vs_hardware(sim_qa, ibm, scenario=sc_obj, lnorm=artifacts["qubo"].lnorm)
             ibm_label = f"QAOA (IBM: {ibm['backend_name']})"
             ibm_row = dict(scenario=sc_obj["name"], seed=int(seed), n_flows=len(sc_obj["flows"]),
-                           solver=ibm_label, time_s=ibm["time_s"])
+                           solver=ibm_label, time_s=ibm["time_s"], execution_stage="hardware_output",
+                           sim_hw_energy_gap=comp["sim_hw_energy_gap"],
+                           distribution_fidelity=comp["distribution_fidelity"])
             if ibm["paths"] is None:
-                ibm_row.update(feasible=False, no_valid_sample=True)
+                ibm_row.update(feasible=False, no_valid_sample=True, hop_count=np.nan)
             else:
                 ibm_row.update(evaluate(sc_obj["G"], sc_obj["flows"], ibm["paths"], artifacts["qubo"].lnorm), no_valid_sample=False)
+                ibm_row["hop_count"] = compute_hop_counts(ibm["paths"])["avg_hops"]
             rows = [r for r in rows if not r["solver"].startswith("QAOA (IBM:")] + [ibm_row]
             artifacts["plans"][ibm_label] = ibm["paths"]
-            st.session_state.update(rows=rows, artifacts=artifacts, ibm_res=ibm)
-            st.success(f"Sampled on IBM Quantum QPU: {ibm['backend_name']}")
+            st.session_state.update(rows=rows, artifacts=artifacts, ibm_res=ibm, ibm_comp=comp)
+            st.success(f"Sampled bound circuit on IBM Quantum QPU: {ibm['backend_name']}")
         except ImportError as exc:
             st.error(f"Missing IBM Quantum Runtime dependency (`qiskit-ibm-runtime`): {exc}. Run `pip install -r requirements.txt`.")
         except Exception as exc:
@@ -264,6 +294,45 @@ else:
                     "Assigned Path": path_str
                 })
             st.dataframe(pd.DataFrame(flow_table), width="stretch", hide_index=True)
+
+        # Side-by-Side Simulator vs Hardware Topology & Path Comparison
+        dual_res = st.session_state.get("dual_stage_res")
+        ibm_res = st.session_state.get("ibm_res")
+        if dual_res is not None or ibm_res is not None:
+            st.divider()
+            st.subheader("🔄 Side-by-Side Routing Comparison: Simulator (Phase 1) vs Hardware (Phase 2)")
+            sim_plan = dual_res.sim_chosen_paths if dual_res is not None else artifacts["plans"].get("QAOA")
+            hw_plan = dual_res.hw_chosen_paths if dual_res is not None else ibm_res.get("paths")
+            hw_name = dual_res.execution_backend if dual_res is not None else ibm_res.get("backend_name", "IBM QPU")
+            c_sim_topo, c_hw_topo = st.columns(2)
+            with c_sim_topo:
+                if sim_plan is not None:
+                    st.plotly_chart(
+                        plot_network_topology(
+                            topology=sc.get("topology", sc["G"]),
+                            routes=sim_plan,
+                            flows=sc["flows"],
+                            failed_links=sc["failed"],
+                            title="Phase 1: Trained Simulator Paths",
+                            height=400,
+                        ),
+                        width="stretch",
+                    )
+            with c_hw_topo:
+                if hw_plan is not None:
+                    st.plotly_chart(
+                        plot_network_topology(
+                            topology=sc.get("topology", sc["G"]),
+                            routes=hw_plan,
+                            flows=sc["flows"],
+                            failed_links=sc["failed"],
+                            title=f"Phase 2: Hardware Sampled Paths ({hw_name})",
+                            height=400,
+                        ),
+                        width="stretch",
+                    )
+                else:
+                    st.warning("Hardware measurement produced no strictly feasible one-hot bitstring.")
 
     # TAB 2: Scientific Metrics
     with tab2:
@@ -351,6 +420,29 @@ else:
             if qa.circuit is not None:
                 st.code(str(qa.circuit.draw(output="text")), language="text")
 
+        if st.session_state.get("dual_stage_res") is not None:
+            dual_res = st.session_state["dual_stage_res"]
+            comp = dual_res.comparison_metrics
+            st.divider()
+            st.subheader(f"🔬 Dual-Stage Comparison: Simulator (`{dual_res.training_backend}`) vs Hardware (`{dual_res.execution_backend}`)")
+            dc1, dc2, dc3, dc4 = st.columns(4)
+            dc1.metric("Sim -> HW Energy Gap", f"{comp['sim_hw_energy_gap']:+.4f}")
+            dc2.metric("Distribution Fidelity", f"{comp['distribution_fidelity']:.4f}")
+            dc3.metric("Bitstring Overlap", f"{comp['bitstring_overlap']:.4f}")
+            dc4.metric("HW Valid-Shot Fraction", f"{comp['hw_valid_sample_frac']:.1%}")
+            st.plotly_chart(
+                plot_sim_vs_hw_probabilities(
+                    dual_res.sim_probabilities,
+                    dual_res.hw_probabilities,
+                    energies=dual_res.sim_result.get("E"),
+                    max_states=10,
+                    sim_label=f"Simulator ({dual_res.training_backend})",
+                    hw_label=f"Hardware ({dual_res.execution_backend})",
+                ),
+                width="stretch",
+            )
+            st.dataframe(pd.DataFrame(dual_res.to_side_by_side_rows(scenario_name=sc["name"], seed=int(seed))), width="stretch", hide_index=True)
+
         if st.session_state.get("ibm_res"):
             ibm = st.session_state["ibm_res"]
             st.divider()
@@ -360,12 +452,23 @@ else:
             ic[1].metric("ISA Depth", ibm["depth"])
             ic[2].metric("Valid-Sample Fraction", f"{ibm['valid_sample_frac']:.1%}")
             ic[3].metric("P(Ground State)", f"{ibm['p_ground']:.4f}")
+            st.plotly_chart(
+                plot_sim_vs_hw_probabilities(
+                    qa.probabilities,
+                    ibm["probs"],
+                    energies=qa.all_energies,
+                    max_states=10,
+                    sim_label="Simulator (Trained)",
+                    hw_label=f"IBM QPU ({ibm['backend_name']})",
+                ),
+                width="stretch",
+            )
             st.caption(f"Full Job ID: `{ibm['job_id']}` | Backend: `{ibm['backend_name']}` | Time: {ibm['time_s']:.2f}s")
 
     # TAB 4: Saved Benchmark Data
     with tab4:
         st.subheader("Historical & Multi-Seed Benchmark Results")
-        for fname in ["summary.csv", "scaling.csv", "benchmark.csv"]:
+        for fname in ["summary.csv", "dual_stage_scenarios.csv", "scaling.csv", "benchmark.csv"]:
             p = os.path.join("results", fname)
             if os.path.exists(p):
                 st.markdown(f"**{fname}**")

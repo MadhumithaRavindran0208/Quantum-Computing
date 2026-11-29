@@ -3,7 +3,8 @@ QAOA Backends Module Initialization and Factory.
 CIT – IBM Qiskit Fall Fest 2026
 """
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Sequence
+from qiskit import QuantumCircuit
 from .common import BaseQAOABackend, QAOAResult, linear_ramp_schedule
 from .custom_qaoa import CustomQAOABackend
 from .qiskit_ansatz import QiskitAnsatzBackend
@@ -26,6 +27,27 @@ def get_qaoa_backend(name: str = "ansatz") -> BaseQAOABackend:
         raise ValueError(f"Unknown QAOA backend '{name}'. Supported: 'ansatz', 'custom'.")
 
 
+def build_bound_circuit(
+    qubo: Any,
+    reps: int = 3,
+    backend: str = "ansatz",
+    optimal_theta: Optional[Sequence[float]] = None,
+    optimal_gamma: Optional[Sequence[float]] = None,
+    optimal_beta: Optional[Sequence[float]] = None,
+    measure: bool = False,
+) -> QuantumCircuit:
+    """Build a parameter-bound QAOA circuit on the requested backend without running an optimizer."""
+    b = get_qaoa_backend(backend)
+    return b.build_bound_circuit(
+        qubo=qubo,
+        reps=reps,
+        optimal_theta=optimal_theta,
+        optimal_gamma=optimal_gamma,
+        optimal_beta=optimal_beta,
+        measure=measure,
+    )
+
+
 def run_qaoa(
     qubo: Any,
     reps: int = 3,
@@ -34,7 +56,10 @@ def run_qaoa(
     restarts: int = 3,
     shots: int = 2048,
     backend: str = "ansatz",
-    optimizer: str = "COBYLA"
+    optimizer: str = "COBYLA",
+    optimal_theta: Optional[Sequence[float]] = None,
+    optimal_gamma: Optional[Sequence[float]] = None,
+    optimal_beta: Optional[Sequence[float]] = None,
 ) -> QAOAResult:
     """Convenience functional wrapper compatible with both Source A and Source B."""
     b = get_qaoa_backend(backend)
@@ -45,7 +70,10 @@ def run_qaoa(
         maxiter=maxiter,
         restarts=restarts,
         shots=shots,
-        optimizer=optimizer
+        optimizer=optimizer,
+        optimal_theta=optimal_theta,
+        optimal_gamma=optimal_gamma,
+        optimal_beta=optimal_beta,
     )
 
 
@@ -56,5 +84,6 @@ __all__ = [
     "CustomQAOABackend",
     "QiskitAnsatzBackend",
     "get_qaoa_backend",
+    "build_bound_circuit",
     "run_qaoa",
 ]

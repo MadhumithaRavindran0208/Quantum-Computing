@@ -11,10 +11,10 @@ Preserves the Qiskit library ansatz implementation from Source B:
 """
 
 import time
-from typing import Dict, List, Tuple, Optional, Any
+from typing import Dict, List, Tuple, Optional, Any, Sequence
 import numpy as np
 from scipy.optimize import minimize
-from qiskit import transpile
+from qiskit import QuantumCircuit, transpile
 try:
     from qiskit.circuit.library import qaoa_ansatz as _build_qaoa_ansatz
 except ImportError:
@@ -34,6 +34,46 @@ class QiskitAnsatzBackend(BaseQAOABackend):
     def __init__(self):
         super().__init__(name="Qiskit QAOAAnsatz")
 
+    def build_bound_circuit(
+        self,
+        qubo: Qubo,
+        reps: int = 3,
+        optimal_theta: Optional[Sequence[float]] = None,
+        optimal_gamma: Optional[Sequence[float]] = None,
+        optimal_beta: Optional[Sequence[float]] = None,
+        measure: bool = False,
+    ) -> QuantumCircuit:
+        """Bind pre-trained variational parameters onto transpiled QAOA ansatz."""
+        cost_op, _ = to_ising(qubo)
+        raw_ansatz = _build_qaoa_ansatz(cost_op, reps=reps)
+        ansatz = transpile(raw_ansatz, basis_gates=["rz", "rx", "h", "cx"], optimization_level=0)
+
+        if optimal_theta is not None:
+            theta_vec = np.asarray(optimal_theta, dtype=float)
+        elif optimal_gamma is not None and optimal_beta is not None:
+            # Map accurately according to Qiskit parameter names
+            g_list = [float(x) for x in optimal_gamma]
+            b_list = [float(x) for x in optimal_beta]
+            g_idx = 0
+            b_idx = 0
+            ordered = []
+            for p in ansatz.parameters:
+                pname = p.name.lower()
+                if pname.startswith("γ") or "gamma" in pname:
+                    ordered.append(g_list[g_idx])
+                    g_idx += 1
+                else:
+                    ordered.append(b_list[b_idx])
+                    b_idx += 1
+            theta_vec = np.asarray(ordered, dtype=float)
+        else:
+            raise ValueError("Must supply optimal_theta or both (optimal_gamma, optimal_beta).")
+
+        bound_qc = ansatz.assign_parameters(theta_vec)
+        if measure:
+            bound_qc.measure_all()
+        return bound_qc
+
     def solve(
         self,
         qubo: Qubo,
@@ -42,7 +82,10 @@ class QiskitAnsatzBackend(BaseQAOABackend):
         maxiter: int = 150,
         restarts: int = 3,
         shots: int = 2048,
-        optimizer: str = "COBYLA"
+        optimizer: str = "COBYLA",
+        optimal_theta: Optional[Sequence[float]] = None,
+        optimal_gamma: Optional[Sequence[float]] = None,
+        optimal_beta: Optional[Sequence[float]] = None,
     ) -> QAOAResult:
         t0 = time.perf_counter()
         n = qubo.num_variables
@@ -64,43 +107,60 @@ class QiskitAnsatzBackend(BaseQAOABackend):
         def probs(theta: np.ndarray) -> np.ndarray:
             return Statevector(ansatz.assign_parameters(theta)).probabilities()
 
-        best_res = None
-        best_history: List[float] = []
-        total_nfev = 0
-
-        # Multi-start COBYLA loop initialized with adiabatic linear-ramp warm-start
-        ramp_dts = [0.4, 0.7, 0.55]
-        for restart_idx in range(max(1, restarts)):
-            trace: List[float] = []
-
-            def f(theta: np.ndarray) -> float:
-                # Fast diagonal expectation value: probs @ all_energies
-                v = float(probs(theta) @ all_energies)
-                trace.append(v)
-                return v
-
-            dt = ramp_dts[restart_idx % len(ramp_dts)]
-            gammas0, betas0 = linear_ramp_schedule(reps, dt=dt)
-            if restart_idx >= 2:
-                gammas0 = gammas0 + param_rng.normal(0.0, 0.08, reps)
-                betas0 = betas0 + param_rng.normal(0.0, 0.08, reps)
-
-            # Match Qiskit qaoa_ansatz parameter vector ordering: [beta_0..beta_{p-1}, gamma_0..gamma_{p-1}]
-            init_theta = np.concatenate([betas0, gammas0])
-            r = minimize(
-                f,
-                init_theta,
-                method="COBYLA",
-                options={"maxiter": maxiter, "rhobeg": 0.25}
+        # Inference-only path when pre-trained parameters are supplied
+        if optimal_theta is not None or (optimal_gamma is not None and optimal_beta is not None):
+            bound_qc = self.build_bound_circuit(
+                qubo=qubo, reps=reps, optimal_theta=optimal_theta,
+                optimal_gamma=optimal_gamma, optimal_beta=optimal_beta, measure=False
             )
-            total_nfev += getattr(r, "nfev", len(trace))
+            if optimal_theta is not None:
+                best_x = np.asarray(optimal_theta, dtype=float)
+            else:
+                best_x = np.asarray(list(optimal_beta) + list(optimal_gamma), dtype=float)
+            final_probs = Statevector(bound_qc).probabilities()
+            exp_energy = float(final_probs @ all_energies)
+            best_history = [exp_energy]
+            total_nfev = 0
+            t_opt = time.perf_counter() - t0
+        else:
+            best_res = None
+            best_history = []
+            total_nfev = 0
 
-            if best_res is None or r.fun < best_res.fun:
-                best_res = r
-                best_history = trace
+            # Multi-start COBYLA loop initialized with adiabatic linear-ramp warm-start
+            ramp_dts = [0.4, 0.7, 0.55]
+            for restart_idx in range(max(1, restarts)):
+                trace: List[float] = []
 
-        final_probs = probs(best_res.x)
-        t_opt = time.perf_counter() - t0
+                def f(theta: np.ndarray) -> float:
+                    v = float(probs(theta) @ all_energies)
+                    trace.append(v)
+                    return v
+
+                dt = ramp_dts[restart_idx % len(ramp_dts)]
+                gammas0, betas0 = linear_ramp_schedule(reps, dt=dt)
+                if restart_idx >= 2:
+                    gammas0 = gammas0 + param_rng.normal(0.0, 0.08, reps)
+                    betas0 = betas0 + param_rng.normal(0.0, 0.08, reps)
+
+                init_theta = np.concatenate([betas0, gammas0])
+                r = minimize(
+                    f,
+                    init_theta,
+                    method="COBYLA",
+                    options={"maxiter": maxiter, "rhobeg": 0.25}
+                )
+                total_nfev += getattr(r, "nfev", len(trace))
+
+                if best_res is None or r.fun < best_res.fun:
+                    best_res = r
+                    best_history = trace
+
+            best_x = best_res.x
+            final_probs = probs(best_x)
+            exp_energy = float(best_res.fun)
+            bound_qc = ansatz.assign_parameters(best_x)
+            t_opt = time.perf_counter() - t0
 
         # Sample measurement shots using centralized sampling engine
         sampling_res = sample_measurement_shots(
@@ -125,7 +185,7 @@ class QiskitAnsatzBackend(BaseQAOABackend):
         # Extract optimal beta and gamma accurately according to Qiskit parameter names
         gamma_vals = []
         beta_vals = []
-        for param, val in zip(ansatz.parameters, best_res.x):
+        for param, val in zip(ansatz.parameters, best_x):
             pname = param.name.lower()
             if pname.startswith("γ") or "gamma" in pname:
                 gamma_vals.append(float(val))
@@ -138,7 +198,7 @@ class QiskitAnsatzBackend(BaseQAOABackend):
             reps=reps,
             optimal_gamma=gamma_vals,
             optimal_beta=beta_vals,
-            expected_energy=float(best_res.fun),
+            expected_energy=exp_energy,
             best_energy=float(sampling_res.best_energy),
             history=best_history,
             nfev=total_nfev,
@@ -156,6 +216,6 @@ class QiskitAnsatzBackend(BaseQAOABackend):
             seed=seed,
             probabilities=final_probs,
             all_energies=all_energies,
-            circuit=ansatz,
-            optimal_theta=[float(v) for v in best_res.x],
+            circuit=bound_qc,
+            optimal_theta=[float(v) for v in best_x],
         )
