@@ -5,6 +5,7 @@ Example:
     set IBM_QUANTUM_TOKEN=YOUR_IBM_TOKEN && py run_ibm.py --scenario failure --save-csv results/ibm_dual_stage.csv
 """
 import argparse
+import json
 import os
 import pandas as pd
 from quantumflow.network import build_scenario, candidate_paths
@@ -28,6 +29,7 @@ def main():
     ap.add_argument("--instance", default=None, help="Optional IBM Cloud CRN / instance")
     ap.add_argument("--backend", default=None, help="Backend name (defaults to least_busy real QPU)")
     ap.add_argument("--mock-hardware", action="store_true", help="Run Stage 2 on offline GenericBackendV2 QPU emulator")
+    ap.add_argument("--params-file", default=None, help="Optional JSON of pre-trained parameters to skip Phase 1")
     ap.add_argument("--save-params", default=None, help="Optional JSON path to save trained QAOA parameters")
     ap.add_argument("--save-csv", default=None, help="Optional CSV path to save side-by-side Simulator vs Hardware outputs")
     args = ap.parse_args()
@@ -54,11 +56,17 @@ def main():
         execution_backend=exec_target,
     )
 
-    print("[Phase 1] Optimizing QAOA variational parameters locally on exact statevector simulator...")
+    pretrained = None
+    if args.params_file:
+        with open(args.params_file, "r", encoding="utf-8") as fh:
+            pretrained = json.load(fh)
+        print(f"[Phase 1 Skipped] Loaded pre-trained parameters from {args.params_file}")
+    else:
+        print("[Phase 1] Optimizing QAOA variational parameters locally on exact statevector simulator...")
     dual = mgr.run_dual_stage(
         q,
         scenario=sc,
-        reps=args.reps,
+        reps=pretrained["reps"] if pretrained else args.reps,
         seed=args.seed,
         maxiter=args.maxiter,
         restarts=3,
@@ -68,6 +76,9 @@ def main():
         ibm_instance=args.instance,
         ibm_backend_name=args.backend,
         save_params_path=args.save_params,
+        optimal_theta=pretrained.get("optimal_theta") if pretrained else None,
+        optimal_gamma=pretrained.get("optimal_gamma") if pretrained else None,
+        optimal_beta=pretrained.get("optimal_beta") if pretrained else None,
     )
 
     sim, hw, comp = dual.sim_result, dual.hw_result, dual.comparison_metrics

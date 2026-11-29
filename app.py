@@ -93,13 +93,36 @@ with st.sidebar:
     dual_stage_chk = st.checkbox("Also emulate Phase-2 QPU Hardware", value=False, help="Run Phase-1 parameter training locally, then bind and sample on GenericBackendV2.")
     run_btn = st.button("🚀 Run All Solvers", type="primary", disabled=over_limit, width="stretch")
 
-    with st.expander("☁️ Dual-Stage Hardware & IBM Quantum Cloud"):
-        ibm_token = st.text_input("IBM Quantum API Token", type="password", help="Paste your IBM Cloud API key from quantum.cloud.ibm.com, or leave blank to use saved QiskitRuntimeService credentials.")
-        ibm_instance = st.text_input("IBM Instance / CRN (optional)", placeholder="crn:v1:bluemix:public:quantum-computing:...", help="Provide your IBM Cloud Quantum instance CRN or name if automatic instance lookup fails.")
-        ibm_channel = st.selectbox("Runtime Channel", ["ibm_quantum_platform", "ibm_cloud"], index=0)
-        ibm_backend = st.text_input("Backend name (optional)", placeholder="auto: least_busy real QPU")
-        ibm_btn = st.button("Sample QAOA on IBM QPU", disabled=over_limit, width="stretch")
-        mock_hw_btn = st.button("Compare Simulator vs Offline QPU Emulator", disabled=over_limit, width="stretch")
+    with st.expander("☁️ Dual-Stage Hardware, qBraid & IBM Cloud"):
+        provider_choice = st.radio(
+            "Target Hardware / Cloud Provider",
+            ["qBraid Cloud", "IBM Quantum", "Offline QPU Emulator"],
+            index=0,
+        )
+        qbraid_key = qbraid_device = None
+        ibm_token = ibm_instance = ibm_channel = ibm_backend = None
+        qbraid_btn = ibm_btn = mock_hw_btn = False
+
+        if provider_choice == "qBraid Cloud":
+            qbraid_key = st.text_input(
+                "qBraid API Key",
+                type="password",
+                help="Paste your qBraid API key or leave blank to use QBRAID_API_KEY env var / local qBraid credentials.",
+            )
+            qbraid_device = st.text_input(
+                "qBraid Device ID",
+                value="qbraid:qbraid:sim:qir-sv",
+                help="e.g. qbraid:qbraid:sim:qir-sv or rigetti:rigetti:qpu:cepheus-1-108q",
+            )
+            qbraid_btn = st.button("Sample Pre-Trained Circuit on qBraid", disabled=over_limit, width="stretch")
+        elif provider_choice == "IBM Quantum":
+            ibm_token = st.text_input("IBM Quantum API Token", type="password", help="Paste your IBM Cloud API key from quantum.cloud.ibm.com, or leave blank to use saved QiskitRuntimeService credentials.")
+            ibm_instance = st.text_input("IBM Instance / CRN (optional)", placeholder="crn:v1:bluemix:public:quantum-computing:...", help="Provide your IBM Cloud Quantum instance CRN or name if automatic instance lookup fails.")
+            ibm_channel = st.selectbox("Runtime Channel", ["ibm_quantum_platform", "ibm_cloud"], index=0)
+            ibm_backend = st.text_input("Backend name (optional)", placeholder="auto: least_busy real QPU")
+            ibm_btn = st.button("Sample Pre-Trained Circuit on IBM QPU", disabled=over_limit, width="stretch")
+        else:
+            mock_hw_btn = st.button("Compare Simulator vs Offline QPU Emulator", disabled=over_limit, width="stretch")
 
 
 # Big-stack execution wrapper to prevent thread stack overflows
@@ -128,6 +151,32 @@ def execute_with_expanded_stack(fn, *args):
     return result["v"]
 
 
+def _current_run_cfg():
+    return (scen, topo_choice, int(n_flows), int(k_paths), int(reps), int(seed), backend_key)
+
+
+def _get_or_train_phase1():
+    """Reuse existing Phase-1 simulator optimization if active config matches; train once otherwise."""
+    cfg = _current_run_cfg()
+    if "rows" in st.session_state and "artifacts" in st.session_state and st.session_state.get("run_cfg") == cfg:
+        return st.session_state["sc"], st.session_state["rows"], st.session_state["artifacts"], True
+    sc_obj = build_scenario(scen, seed=int(seed), n_flows=n_flows, topology_name=topo_choice)
+    rows, artifacts = execute_with_expanded_stack(
+        lambda: run_instance(
+            sc_obj,
+            k=k_paths,
+            reps=reps,
+            seed=int(seed),
+            maxiter=maxiter,
+            restarts=restarts,
+            backend=backend_key,
+            shots=shots,
+        )
+    )
+    st.session_state.update(rows=rows, artifacts=artifacts, sc=sc_obj, run_cfg=cfg)
+    return sc_obj, rows, artifacts, False
+
+
 if run_btn:
     with st.spinner("Executing QAOA and Classical Baselines..."):
         sc = build_scenario(scen, seed=int(seed), n_flows=n_flows, topology_name=topo_choice)
@@ -145,52 +194,95 @@ if run_btn:
             )
         )
         dual_obj = artifacts.get("dual_stage")
-        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc, ibm_res=None, dual_stage_res=dual_obj)
+        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc, run_cfg=_current_run_cfg(), ibm_res=None, qbraid_res=None, dual_stage_res=dual_obj)
     st.success("Optimization and comparative evaluation completed!")
 
 if mock_hw_btn:
-    with st.spinner("Phase 1: Training on Simulator -> Phase 2: Sampling Bound Circuit on QPU Emulator..."):
-        sc_obj = build_scenario(scen, seed=int(seed), n_flows=n_flows, topology_name=topo_choice)
-        rows, artifacts = execute_with_expanded_stack(
-            lambda: run_instance(
-                sc_obj,
-                k=k_paths,
+    with st.spinner("Executing Phase 2: Sampling bound circuit on Offline QPU Emulator..."):
+        sc_obj, rows, artifacts, reused = _get_or_train_phase1()
+        sim_qa = artifacts.get("qaoa")
+        mgr = QuantumExecutionManager(mode=ExecutionMode.DUAL_STAGE, training_backend=ExecutionMode.STATEVECTOR)
+        dual_obj = execute_with_expanded_stack(
+            lambda: mgr.run_dual_stage(
+                artifacts["qubo"],
+                scenario=sc_obj,
                 reps=reps,
                 seed=int(seed),
-                maxiter=maxiter,
-                restarts=restarts,
-                backend=backend_key,
                 shots=shots,
-                dual_stage=True,
+                sim_result=sim_qa,
             )
         )
-        dual_obj = artifacts.get("dual_stage")
-        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc_obj, ibm_res=None, dual_stage_res=dual_obj)
-    st.success("Dual-Stage Simulator vs Hardware Emulation completed!")
+        hw = dual_obj.hw_result
+        comp = dual_obj.comparison_metrics
+        hw_row = dict(
+            scenario=sc_obj["name"], seed=int(seed), n_flows=len(sc_obj["flows"]),
+            solver="QAOA (Hardware)", backend=dual_obj.execution_backend, execution_stage="hardware_output",
+            time_s=float(hw.get("time_s", 0.0)), nfev=0,
+            sim_hw_energy_gap=comp["sim_hw_energy_gap"],
+            distribution_fidelity=comp["distribution_fidelity"],
+        )
+        if hw["paths"] is None:
+            hw_row.update(feasible=False, no_valid_sample=True, hop_count=np.nan)
+        else:
+            hw_row.update(evaluate(sc_obj["G"], sc_obj["flows"], hw["paths"], artifacts["qubo"].lnorm), no_valid_sample=False)
+            hw_row["hop_count"] = compute_hop_counts(hw["paths"])["avg_hops"]
+        rows = [r for r in rows if r["solver"] != "QAOA (Hardware)"] + [hw_row]
+        artifacts["plans"]["QAOA (Hardware)"] = hw["paths"]
+        st.session_state.update(rows=rows, artifacts=artifacts, sc=sc_obj, ibm_res=None, qbraid_res=None, dual_stage_res=dual_obj)
+    msg_prefix = "Reused trained Phase-1 parameters (nfev=0 on hardware) -> " if reused else ""
+    st.success(f"{msg_prefix}Offline QPU Emulator comparison completed ({dual_obj.execution_backend})!")
+
+if qbraid_btn:
+    with st.spinner(f"Executing Phase 2 on qBraid ({qbraid_device}) using trained simulator angles..."):
+        try:
+            from quantumflow.qaoa import run_qaoa_qbraid
+
+            sc_obj, rows, artifacts, reused = _get_or_train_phase1()
+            sim_qa = artifacts.get("qaoa_dict") or artifacts.get("qaoa")
+            qb = execute_with_expanded_stack(
+                lambda: run_qaoa_qbraid(
+                    artifacts["qubo"],
+                    reps=reps,
+                    seed=int(seed),
+                    shots=shots,
+                    api_key=qbraid_key or None,
+                    device_id=qbraid_device or "qbraid:qbraid:sim:qir-sv",
+                    sim_result=sim_qa,
+                )
+            )
+            comp = compare_simulator_vs_hardware(sim_qa, qb, scenario=sc_obj, lnorm=artifacts["qubo"].lnorm)
+            qb_label = f"QAOA (qBraid: {qb['device_id']})"
+            qb_row = dict(
+                scenario=sc_obj["name"], seed=int(seed), n_flows=len(sc_obj["flows"]),
+                solver=qb_label, time_s=qb["time_s"], execution_stage="hardware_output",
+                sim_hw_energy_gap=comp["sim_hw_energy_gap"],
+                distribution_fidelity=comp["distribution_fidelity"],
+            )
+            if qb["paths"] is None:
+                qb_row.update(feasible=False, no_valid_sample=True, hop_count=np.nan)
+            else:
+                qb_row.update(evaluate(sc_obj["G"], sc_obj["flows"], qb["paths"], artifacts["qubo"].lnorm), no_valid_sample=False)
+                qb_row["hop_count"] = compute_hop_counts(qb["paths"])["avg_hops"]
+            rows = [r for r in rows if not r["solver"].startswith("QAOA (qBraid:")] + [qb_row]
+            artifacts["plans"][qb_label] = qb["paths"]
+            st.session_state.update(rows=rows, artifacts=artifacts, qbraid_res=qb, qbraid_comp=comp, ibm_res=None)
+            prefix = "Reused trained Phase-1 parameters (0 cloud optimizer calls) -> " if reused else ""
+            st.success(f"{prefix}Sampled bound circuit on qBraid: {qb['device_id']}")
+        except ImportError as exc:
+            st.error(f"Missing `qbraid` package (`pip install qbraid`): {exc}")
+        except Exception as exc:
+            st.error(
+                f"qBraid execution failed: {exc}\n\n"
+                "Tip: Check your qBraid API Key / QBRAID_API_KEY and Device ID (e.g. `qbraid:qbraid:sim:qir-sv`), "
+                "or switch Target Hardware Provider to **Offline QPU Emulator**."
+            )
 
 if ibm_btn:
-    with st.spinner("Phase 1: Optimizing locally -> Phase 2: Sampling bound circuit on IBM Quantum Hardware..."):
+    with st.spinner("Executing Phase 2 on IBM Quantum Hardware using trained simulator angles..."):
         try:
             from quantumflow.qaoa import run_qaoa_ibm
 
-            sc_obj = st.session_state.get("sc") if "rows" in st.session_state else build_scenario(scen, int(seed), n_flows, topology_name=topo_choice)
-            if "rows" not in st.session_state or sc_obj["name"] != scen or len(sc_obj["flows"]) != n_flows:
-                sc_obj = build_scenario(scen, int(seed), n_flows, topology_name=topo_choice)
-                rows, artifacts = execute_with_expanded_stack(
-                    run_instance,
-                    sc_obj,
-                    k_paths,
-                    reps,
-                    int(seed),
-                    maxiter,
-                    restarts,
-                    backend_key,
-                    shots
-                )
-                st.session_state.update(rows=rows, artifacts=artifacts, sc=sc_obj)
-            else:
-                rows, artifacts = st.session_state["rows"], st.session_state["artifacts"]
-
+            sc_obj, rows, artifacts, reused = _get_or_train_phase1()
             sim_qa = artifacts.get("qaoa_dict") or artifacts.get("qaoa")
             ibm = execute_with_expanded_stack(
                 lambda: run_qaoa_ibm(
@@ -213,8 +305,9 @@ if ibm_btn:
                 ibm_row["hop_count"] = compute_hop_counts(ibm["paths"])["avg_hops"]
             rows = [r for r in rows if not r["solver"].startswith("QAOA (IBM:")] + [ibm_row]
             artifacts["plans"][ibm_label] = ibm["paths"]
-            st.session_state.update(rows=rows, artifacts=artifacts, ibm_res=ibm, ibm_comp=comp)
-            st.success(f"Sampled bound circuit on IBM Quantum QPU: {ibm['backend_name']}")
+            st.session_state.update(rows=rows, artifacts=artifacts, ibm_res=ibm, ibm_comp=comp, qbraid_res=None)
+            prefix = "Reused trained Phase-1 parameters (0 QPU optimizer calls) -> " if reused else ""
+            st.success(f"{prefix}Sampled bound circuit on IBM Quantum QPU: {ibm['backend_name']}")
         except ImportError as exc:
             st.error(f"Missing IBM Quantum Runtime dependency (`qiskit-ibm-runtime`): {exc}. Run `pip install -r requirements.txt`.")
         except Exception as exc:
@@ -304,13 +397,17 @@ else:
 
         # Side-by-Side Simulator vs Hardware Topology & Path Comparison
         dual_res = st.session_state.get("dual_stage_res")
-        ibm_res = st.session_state.get("ibm_res")
-        if dual_res is not None or ibm_res is not None:
+        cloud_res = st.session_state.get("qbraid_res") or st.session_state.get("ibm_res")
+        if dual_res is not None or cloud_res is not None:
             st.divider()
             st.subheader("🔄 Side-by-Side Routing Comparison: Simulator (Phase 1) vs Hardware (Phase 2)")
             sim_plan = dual_res.sim_chosen_paths if dual_res is not None else artifacts["plans"].get("QAOA")
-            hw_plan = dual_res.hw_chosen_paths if dual_res is not None else ibm_res.get("paths")
-            hw_name = dual_res.execution_backend if dual_res is not None else ibm_res.get("backend_name", "IBM QPU")
+            hw_plan = dual_res.hw_chosen_paths if dual_res is not None else cloud_res.get("paths")
+            hw_name = (
+                dual_res.execution_backend
+                if dual_res is not None
+                else cloud_res.get("device_id", cloud_res.get("backend_name", "Cloud QPU"))
+            )
             c_sim_topo, c_hw_topo = st.columns(2)
             with c_sim_topo:
                 if sim_plan is not None:
@@ -450,27 +547,36 @@ else:
             )
             st.dataframe(pd.DataFrame(dual_res.to_side_by_side_rows(scenario_name=sc["name"], seed=int(seed))), width="stretch", hide_index=True)
 
-        if st.session_state.get("ibm_res"):
-            ibm = st.session_state["ibm_res"]
+        cloud_res = st.session_state.get("qbraid_res") or st.session_state.get("ibm_res")
+        if cloud_res is not None:
+            is_qbraid = "device_id" in cloud_res
+            target_title = cloud_res.get("device_id") if is_qbraid else cloud_res.get("backend_name")
+            cloud_comp = st.session_state.get("qbraid_comp") if is_qbraid else st.session_state.get("ibm_comp")
             st.divider()
-            st.subheader(f"☁️ IBM Quantum Hardware Run (`{ibm['backend_name']}`)")
+            st.subheader(f"☁️ {'qBraid Cloud' if is_qbraid else 'IBM Quantum'} Run (`{target_title}`)")
             ic = st.columns(4)
-            ic[0].metric("Job ID", ibm["job_id"][:12] + "…")
-            ic[1].metric("ISA Depth", ibm["depth"])
-            ic[2].metric("Valid-Sample Fraction", f"{ibm['valid_sample_frac']:.1%}")
-            ic[3].metric("P(Ground State)", f"{ibm['p_ground']:.4f}")
+            ic[0].metric("Job ID", str(cloud_res["job_id"])[:12] + "…")
+            ic[1].metric("Circuit Depth", cloud_res["depth"])
+            ic[2].metric("Valid-Sample Fraction", f"{cloud_res['valid_sample_frac']:.1%}")
+            ic[3].metric("P(Ground State)", f"{cloud_res['p_ground']:.4f}")
+            if cloud_comp is not None:
+                st.write(
+                    f"**Sim -> HW Energy Gap:** `{cloud_comp['sim_hw_energy_gap']:+.4f}` | "
+                    f"**Distribution Fidelity:** `{cloud_comp['distribution_fidelity']:.4f}` | "
+                    f"**Bitstring Overlap:** `{cloud_comp['bitstring_overlap']:.4f}`"
+                )
             st.plotly_chart(
                 plot_sim_vs_hw_probabilities(
                     qa.probabilities,
-                    ibm["probs"],
+                    cloud_res["probs"],
                     energies=qa.all_energies,
                     max_states=10,
                     sim_label="Simulator (Trained)",
-                    hw_label=f"IBM QPU ({ibm['backend_name']})",
+                    hw_label=f"{'qBraid' if is_qbraid else 'IBM QPU'} ({target_title})",
                 ),
                 width="stretch",
             )
-            st.caption(f"Full Job ID: `{ibm['job_id']}` | Backend: `{ibm['backend_name']}` | Time: {ibm['time_s']:.2f}s")
+            st.caption(f"Full Job ID: `{cloud_res['job_id']}` | Target: `{target_title}` | Time: {cloud_res['time_s']:.2f}s")
 
     # TAB 4: Saved Benchmark Data
     with tab4:
