@@ -94,6 +94,15 @@ def generate_traffic_flows(
         tuple_flows = make_flows(G, n=num_flows, seed=seed if seed is not None else 0)
         return [TrafficFlow.from_tuple(i, tf) for i, tf in enumerate(tuple_flows)]
 
+    elif "congestion" in topo_name or "6-node" in topo_name:
+        demands_scale = 1.5 if preset in ("high_contention", "surge") else 1.0
+        return [
+            TrafficFlow(flow_id=0, source=0, destination=5, demand=7.0 * demands_scale, name="Flow-0 (A->F)"),
+            TrafficFlow(flow_id=1, source=1, destination=4, demand=6.0 * demands_scale, name="Flow-1 (B->E)"),
+            TrafficFlow(flow_id=2, source=0, destination=3, demand=6.0 * demands_scale, name="Flow-2 (A->D)"),
+            TrafficFlow(flow_id=3, source=2, destination=5, demand=5.0 * demands_scale, name="Flow-3 (C->F)"),
+        ]
+
     elif "diamond" in topo_name:
         if preset in ("default", "normal"):
             return [

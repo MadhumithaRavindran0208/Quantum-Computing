@@ -188,7 +188,7 @@ def plot_network_topology(
     node_x = [n.pos[0] for n in sim_topo.nodes.values()]
     node_y = [n.pos[1] for n in sim_topo.nodes.values()]
     node_text = [n.name for n in sim_topo.nodes.values()]
-    node_ids = [f"R{n.node_id}" for n in sim_topo.nodes.values()]
+    node_ids = [n.name if n.name and not n.name.startswith("R") else f"R{n.node_id}" for n in sim_topo.nodes.values()]
 
     fig.add_trace(go.Scatter(
         x=node_x,
@@ -417,3 +417,40 @@ def plot_radar_comparison(benchmark: BenchmarkResult) -> go.Figure:
         legend=dict(font=dict(color="#CBD5E1"))
     )
     return fig
+
+
+def export_topology_png(
+    topology: Union[NetworkTopology, nx.Graph],
+    out_path: str = "results/network_topology.png",
+    title: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Export a static publication-ready Matplotlib topology image showing
+    effective edge weights latency * (1 + congestion). Returns out_path on success or None.
+    """
+    try:
+        import os
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return None
+
+    sim_topo = _to_network_topology(topology)
+    G = sim_topo.to_networkx(active_only=True)
+    pos = {nid: n.pos for nid, n in sim_topo.nodes.items()}
+    labels = {nid: (n.name if n.name and not n.name.startswith("R") else f"R{nid}") for nid, n in sim_topo.nodes.items()}
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    plt.figure(figsize=(8, 5))
+    nx.draw_networkx_nodes(G, pos, node_size=900, node_color="#1E293B", edgecolors="#38BDF8", linewidths=2.0)
+    nx.draw_networkx_labels(G, pos, labels=labels, font_color="white", font_weight="bold")
+    nx.draw_networkx_edges(G, pos, width=2.0, edge_color="#64748B")
+    edge_labels = {(u, v): f"{d.get('weight', d.get('lat', 0.0)):.1f}" for u, v, d in G.edges(data=True)}
+    nx.draw_networkx_edge_labels(G, pos, edge_labels=edge_labels, font_size=8)
+    plt.title(title or f"{sim_topo.name}: effective edge latency")
+    plt.axis("off")
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=180)
+    plt.close()
+    return out_path

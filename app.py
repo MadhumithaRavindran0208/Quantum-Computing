@@ -60,7 +60,13 @@ with st.sidebar:
     st.header("1. Experiment Configuration")
     topo_choice = st.selectbox(
         "Network Topology",
-        ["8-Router Mesh", "NSFNet (14-Node US Backbone)", "Bottleneck Diamond (6-Node)", "Grid 3x3 (9-Node)"],
+        [
+            "8-Router Mesh",
+            "NSFNet (14-Node US Backbone)",
+            "Bottleneck Diamond (6-Node)",
+            "6-Node Congestion Mesh (A-F)",
+            "Grid 3x3 (9-Node)",
+        ],
         index=0,
     )
     scen = st.selectbox(
@@ -334,6 +340,16 @@ else:
                 for idx in top_indices
             ]
             st.plotly_chart(plot_quantum_probabilities(top_tuples, max_states=10), width="stretch")
+
+        with st.expander("🔬 Inspect QAOA Circuit Composition & Gate Telemetry"):
+            gc = qa.gate_counts or {}
+            g_cols = st.columns(4)
+            g_cols[0].metric("2-Qubit Entangling Gates", qa.two_qubit_gate_count)
+            g_cols[1].metric("Hadamard (H)", gc.get("h", 0))
+            g_cols[2].metric("RZ Rotations", gc.get("rz", 0))
+            g_cols[3].metric("RX Mixer Gates", gc.get("rx", 0))
+            if qa.circuit is not None:
+                st.code(str(qa.circuit.draw(output="text")), language="text")
 
         if st.session_state.get("ibm_res"):
             ibm = st.session_state["ibm_res"]

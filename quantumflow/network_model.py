@@ -97,11 +97,28 @@ class NetworkTopology:
             name = f"R{node_id}"
         self.nodes[node_id] = Node(node_id=node_id, name=name, pos=pos)
 
-    def add_link(self, u: int, v: int, capacity: float, latency: float, active: bool = True) -> None:
+    def add_link(
+        self,
+        u: int,
+        v: int,
+        capacity: float,
+        latency: float,
+        active: bool = True,
+        telemetry_weight: float = 1.0,
+        telemetry_jitter: float = 0.0,
+    ) -> None:
         if u not in self.nodes or v not in self.nodes:
             raise ValueError(f"Both nodes {u} and {v} must exist before creating link.")
         key = edge_key(u, v)
-        self.links[key] = Link(u=key[0], v=key[1], capacity=capacity, latency=latency, active=active)
+        self.links[key] = Link(
+            u=key[0],
+            v=key[1],
+            capacity=capacity,
+            latency=latency,
+            active=active,
+            telemetry_weight=telemetry_weight,
+            telemetry_jitter=telemetry_jitter,
+        )
 
     def get_link(self, u: int, v: int) -> Optional[Link]:
         return self.links.get(edge_key(u, v))
@@ -142,15 +159,18 @@ class NetworkTopology:
             G.add_node(node_id, name=node.name, pos=node.pos)
         for key, link in self.links.items():
             if not active_only or link.active:
+                eff_lat = link.effective_latency
                 G.add_edge(
                     link.u, link.v,
                     capacity=link.capacity,
                     cap=link.capacity,
-                    latency=link.latency,
-                    lat=link.latency,
+                    latency=eff_lat,
+                    lat=eff_lat,
+                    base_latency=link.latency,
+                    telemetry_weight=link.telemetry_weight,
                     active=link.active,
                     load=link.load,
-                    weight=link.latency
+                    weight=eff_lat
                 )
         return G
 
@@ -253,6 +273,32 @@ class NetworkTopology:
                 topo.add_link(r * 3 + c, (r + 1) * 3 + c, capacity=50.0, latency=5.0)
         return topo
 
+    @classmethod
+    def create_congestion_mesh_6(cls) -> "NetworkTopology":
+        """
+        6-Node Weighted Congestion Mesh (A-F) modeling latency * (1 + congestion) link weights.
+        """
+        topo = cls(name="6-Node Congestion Mesh (A-F)")
+        labels = {0: "A", 1: "B", 2: "C", 3: "D", 4: "E", 5: "F"}
+        coords = {
+            0: (-2.0, 0.0), 1: (-0.8, 1.1), 2: (-0.8, -1.1),
+            3: (0.8, 1.1),  4: (0.8, -1.1), 5: (2.0, 0.0),
+        }
+        for nid, lbl in labels.items():
+            topo.add_node(nid, name=lbl, pos=coords[nid])
+
+        # (u, v, base_latency_ms, congestion_factor, capacity_units)
+        edges = [
+            (0, 1, 8.0, 0.15, 14.0), (0, 2, 5.0, 0.35, 12.0),
+            (1, 2, 2.0, 0.10, 14.0), (1, 3, 7.0, 0.25, 12.0),
+            (2, 3, 4.0, 0.20, 12.0), (2, 4, 8.0, 0.12, 16.0),
+            (3, 4, 3.0, 0.30, 12.0), (3, 5, 6.0, 0.18, 14.0),
+            (4, 5, 2.0, 0.08, 16.0), (1, 4, 9.0, 0.22, 14.0),
+        ]
+        for u, v, lat, cong, cap in edges:
+            topo.add_link(u, v, capacity=cap, latency=lat, telemetry_weight=1.0 + cong)
+        return topo
+
 
 # Re-export candidate_paths for Source B compatibility
 from quantumflow.candidate_paths import candidate_paths, extract_candidate_paths
@@ -281,6 +327,8 @@ def make_topology() -> nx.Graph:
 def create_topology_by_name(topology_name: str) -> NetworkTopology:
     """Instantiate any supported network topology by name."""
     key = topology_name.lower().strip()
+    if any(t in key for t in ("congestion", "6-node", "a-f")):
+        return NetworkTopology.create_congestion_mesh_6()
     if any(t in key for t in ("nsfnet", "nsf")):
         return NetworkTopology.create_nsfnet()
     if any(t in key for t in ("diamond", "bottleneck")):

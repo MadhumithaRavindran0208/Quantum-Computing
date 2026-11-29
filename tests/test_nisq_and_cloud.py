@@ -121,4 +121,32 @@ def test_real_backbone_and_json_scenarios():
     assert len(sc_nsf["failed"]) == 1
 
 
+def test_congestion_mesh_6_and_png_export(tmp_path):
+    """Verify integrated 6-node congestion mesh, static PNG export, and standalone demo."""
+    from quantumflow.network_model import NetworkTopology, build_scenario
+    from quantumflow.visualizer import export_topology_png
+    from examples.six_node_routing_demo import run_six_node_demo
+
+    topo6 = NetworkTopology.create_congestion_mesh_6()
+    assert len(topo6.nodes) == 6
+    assert len(topo6.links) == 10
+    G = topo6.to_networkx()
+    # Edge A-C (0-2) has base latency 5.0 * (1 + 0.35) = 6.75
+    assert abs(G.edges[0, 2]["weight"] - 6.75) < 1e-6
+
+    sc6 = build_scenario("normal", seed=0, n_flows=3, topology_name="congestion_6")
+    assert len(sc6["flows"]) == 3
+
+    png_file = str(tmp_path / "topo6.png")
+    saved = export_topology_png(topo6, out_path=png_file)
+    if saved is not None:
+        import os
+        assert os.path.exists(saved)
+
+    demo_out = run_six_node_demo(shots=512, depth=2)
+    assert demo_out["route"] is not None
+    assert abs(demo_out["route"].cost - demo_out["classical"].cost) < 1e-6
+
+
+
 

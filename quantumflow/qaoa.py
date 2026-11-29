@@ -154,7 +154,8 @@ def run_qaoa_ibm(q, reps=2, seed=0, maxiter=150, restarts=3, shots=2048,
     if backend is None:
         from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
         tok = token or os.environ.get("IBM_QUANTUM_TOKEN") or None
-        svc_kw = {k: v for k, v in [("channel", channel), ("token", tok), ("instance", instance)] if v}
+        resolved_channel = channel or "ibm_quantum_platform"
+        svc_kw = {k: v for k, v in [("channel", resolved_channel), ("token", tok), ("instance", instance)] if v}
         service = QiskitRuntimeService(**svc_kw)
         backend = (service.backend(backend_name) if backend_name
                    else service.least_busy(operational=True, simulator=False, min_num_qubits=n))
@@ -172,7 +173,11 @@ def run_qaoa_ibm(q, reps=2, seed=0, maxiter=150, restarts=3, shots=2048,
     isa_qc = generate_preset_pass_manager(backend=backend, optimization_level=3).run(qc)
 
     job = sampler.run([isa_qc], shots=shots)
-    counts = job.result()[0].join_data().get_counts()
+    pub_res = job.result()[0]
+    if hasattr(pub_res, "join_data"):
+        counts = pub_res.join_data().get_counts()
+    else:
+        counts = pub_res.data.meas.get_counts()
     t_qpu = time.perf_counter() - t0
 
     p = np.zeros(2 ** n, dtype=float)
