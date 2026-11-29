@@ -29,7 +29,7 @@ from quantumflow.ising import (
 from quantumflow.qaoa_backends import (
     QAOAResult, CustomQAOABackend, QiskitAnsatzBackend, get_qaoa_backend, run_qaoa
 )
-from quantumflow.qaoa import run_qaoa_ibm, run_qaoa_qbraid
+from quantumflow.qaoa import run_qaoa_ibm
 from quantumflow.simulation import sample_measurement_shots, SamplingResult
 from quantumflow.baselines import (
     dijkstra, greedy, milp_solver, brute_force_qubo,
@@ -73,7 +73,6 @@ __all__ = [
     "get_qaoa_backend",
     "run_qaoa",
     "run_qaoa_ibm",
-    "run_qaoa_qbraid",
     "sample_measurement_shots",
     "SamplingResult",
     "dijkstra",

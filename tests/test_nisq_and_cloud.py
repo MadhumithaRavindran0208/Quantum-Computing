@@ -8,7 +8,7 @@ from quantumflow.network_model import NetworkTopology, Link
 from quantumflow.qubo_builder import build_qubo
 from quantumflow.candidate_paths import candidate_paths
 from quantumflow.simulation import sample_measurement_shots
-from quantumflow.qaoa import run_qaoa, run_qaoa_ibm, run_qaoa_qbraid
+from quantumflow.qaoa import run_qaoa, run_qaoa_ibm
 
 
 def test_nisq_depolarizing_noise_reduces_concentration():
@@ -57,9 +57,8 @@ def test_telemetry_link_weights():
 
 
 def test_cloud_runner_functions_importable():
-    """Verify IBM Runtime and qBraid runner APIs are cleanly exposed."""
+    """Verify the IBM Runtime runner API is exposed."""
     assert callable(run_qaoa_ibm)
-    assert callable(run_qaoa_qbraid)
 
 
 def test_qaoa_result_to_dict_and_benchmark_integration():
@@ -202,54 +201,6 @@ def test_dual_stage_execution_manager_generic_backend(tmp_path):
     assert rows[0]["stage"] == "simulator_training"
     assert rows[1]["stage"] == "hardware_execution"
     assert rows[1]["nfev"] == 0
-
-
-def test_dual_stage_qbraid_parameter_transfer():
-    """Verify qBraid submission accepts optimal_theta directly without invoking optimizer."""
-    from qiskit.primitives import StatevectorSampler
-    from quantumflow.network import build_scenario, candidate_paths
-    from quantumflow.qubo_builder import build_qubo
-    from quantumflow.qaoa import train_qaoa_parameters, run_qaoa_qbraid
-    from quantumflow.evaluator import compare_simulator_vs_hardware
-
-    class _MockResult:
-        def __init__(self, counts):
-            self.data = type("_D", (), {"get_counts": lambda s: counts})()
-
-    class _MockJob:
-        id = "mock-qb-dual-1"
-        def __init__(self, qc, shots):
-            pub = StatevectorSampler().run([qc], shots=shots).result()[0]
-            self._counts = pub.data.meas.get_counts()
-        def result(self):
-            return _MockResult(self._counts)
-
-    class _MockDevice:
-        id = "mock:qbraid:qir"
-        profile = {"max_shots": 1000}
-        def run(self, qc, shots=500):
-            return _MockJob(qc, shots)
-
-    sc = build_scenario("normal", seed=0, n_flows=2)
-    cands = candidate_paths(sc["G"], sc["flows"], k=2)
-    qubo = build_qubo(sc["G"], sc["flows"], cands)
-
-    sim_res = train_qaoa_parameters(qubo, reps=2, seed=0, maxiter=25, restarts=1, shots=512)
-    assert sim_res["nfev"] > 0
-
-    qb_res = run_qaoa_qbraid(
-        qubo,
-        reps=2,
-        seed=0,
-        shots=512,
-        device=_MockDevice(),
-        optimal_theta=sim_res["optimal_theta"],
-    )
-    assert qb_res["nfev"] == 0
-    assert qb_res["job_id"] == "mock-qb-dual-1"
-
-    comp = compare_simulator_vs_hardware(sim_res, qb_res, scenario=sc, lnorm=qubo.lnorm)
-    assert comp["distribution_fidelity"] > 0.85
 
 
 def test_dual_stage_scenarios_json_schema():

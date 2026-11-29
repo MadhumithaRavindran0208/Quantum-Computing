@@ -4,7 +4,6 @@
 [![Python 3.10–3.14](https://img.shields.io/badge/python-3.10--3.14-blue.svg)](https://www.python.org/)
 [![IBM Qiskit](https://img.shields.io/badge/qiskit-2.x-6929C4.svg)](https://qiskit.org/)
 [![IBM Quantum Runtime](https://img.shields.io/badge/IBM%20Runtime-SamplerV2-052FAD.svg)](https://cloud.ibm.com/quantum)
-[![qBraid Ready](https://img.shields.io/badge/qBraid-Cloud%20QPU-00C49F.svg)](https://qbraid.com/)
 [![Tests Passing](https://img.shields.io/badge/pytest-47%20passed-10B981.svg)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -16,7 +15,7 @@ Modern communication networks operate under dynamic traffic fluctuations, locali
 
 **QuantumFlow** is a unified, reproducible, hybrid quantum-classical optimization platform designed to solve coupled multi-flow network routing challenges using the **Quantum Approximate Optimisation Algorithm (QAOA)** and **IBM Qiskit**.
 
-This platform unifies the advanced topological modeling and interactive dashboard from the **ZIP implementation** with the rigorous reproducibility, Qiskit `QAOAAnsatz`, multi-start COBYLA, and multi-seed benchmarking framework from the **GitHub repository** , enhanced with real IBM Quantum Runtime hardware execution, qBraid cloud access, and NISQ hardware noise emulation.
+This platform unifies the advanced topological modeling and interactive dashboard from the **ZIP implementation** with the rigorous reproducibility, Qiskit `QAOAAnsatz`, multi-start COBYLA, and multi-seed benchmarking framework from the **GitHub repository** , enhanced with direct IBM Quantum Runtime hardware execution through Qiskit and NISQ hardware noise emulation.
 
 ---
 
@@ -28,11 +27,10 @@ QuantumFlow features a clean **Two-Tier Architecture** that clearly separates hi
 Designed for concise interactive research, the step-by-step Jupyter evaluation notebook, and automated cloud runs:
 - **`network.py`**: Functional network topology (`make_topology`), dynamic flow generator (`make_flows`), candidate path generator (`candidate_paths`), and scenario builder (`build_scenario`).
 - **`qubo.py`**: Concise QUBO matrix formulation (`build_qubo`), state energies (`energies`), decoder (`decode`), and `Qubo` dataclass.
-- **`qaoa.py`**: High-level QAOA runner (`run_qaoa`), depolarizing noise channel emulator, and cloud hardware interfaces (`run_qaoa_ibm`, `run_qaoa_qbraid`).
+- **`qaoa.py`**: High-level QAOA runner (`run_qaoa`), depolarizing noise channel emulator, and direct IBM Quantum Runtime interface (`run_qaoa_ibm`).
 - **`metrics.py`**: Functional evaluator scoring routing plans using the standard physical link delay model $l_e \cdot (1 + U_e/C_e)$, load variance, and overload penalties.
 - **`run_benchmark.py`**: Top-level CLI benchmark suite with multi-seed flags and automated CSV generation.
 - **`run_ibm.py`**: CLI submission script for real IBM Quantum hardware (Qiskit Runtime SamplerV2).
-- **`run_qbraid.py`**: CLI submission script for qBraid devices (cloud QPU and simulators).
 - **`QuantumFlow_Demo.ipynb`**: Complete end-to-end interactive evaluation notebook.
 
 ### Tier 2: Deep Core Implementation Engines (Extensible Framework)
@@ -68,7 +66,7 @@ The underlying computational infrastructure powering multi-topology simulations 
 | **Optimization** | Single-start COBYLA/SLSQP | Multi-start restarts (3x) | **Multi-Start Restarts + COBYLA / SLSQP / Nelder-Mead** |
 | **Simulation** | Exact Statevector | Statevector diagonal product | **Exact Statevector + Finite-Shot + NISQ Noise Emulation** |
 | **Baselines** | Dijkstra, Heuristic, MILP | Dijkstra, Greedy, MILP, Brute-Force | **Dijkstra, Greedy, HiGHS MILP, Exact QUBO Brute-Force** |
-| **Cloud Execution** | Local only | Cloud experimental branch | **Real IBM Quantum (SamplerV2) & qBraid Cloud Integration** |
+| **Cloud Execution** | Local only | Cloud experimental branch | **Real IBM Quantum Platform execution with Qiskit Runtime SamplerV2** |
 | **User Interface** | Detailed Streamlit/Plotly dashboard | Minimal Streamlit dashboard | **Unified Analytical Dashboard + IBM Cloud QPU Expander** |
 
 ---
@@ -148,7 +146,7 @@ jupyter notebook QuantumFlow_Demo.ipynb
 ### 5. Decoupled Dual-Stage Execution: Train on Simulator -> Run on Quantum Hardware
 To avoid QPU queue delays and cloud credit burn, QuantumFlow strictly separates classical parameter optimization (**Phase 1**) from bound-circuit QPU sampling (**Phase 2**):
 1. **Phase 1 (`train_qaoa_parameters` / `QuantumExecutionManager`)**: Runs multi-start COBYLA optimization locally on exact statevector simulation and exports trained angles (`optimal_gamma`, `optimal_beta`, `optimal_theta`) via `QAOAResult.export_parameters()`.
-2. **Phase 2 (`build_bound_circuit` / `run_qaoa_ibm` / `run_qaoa_qbraid`)**: Binds the trained angles onto a hardware-transpiled circuit with the optimizer bypassed (`nfev = 0`) and samples once on real IBM Quantum / qBraid hardware or `GenericBackendV2` offline emulation.
+2. **Phase 2 (`build_bound_circuit` / `run_qaoa_ibm`)**: Binds the trained angles onto a hardware-transpiled circuit with the optimizer bypassed (`nfev = 0`) and samples once on real IBM Quantum hardware or `GenericBackendV2` offline emulation.
 3. **Simulation-to-Hardware Gap (`compare_simulator_vs_hardware`)**: Tracks `sim_hw_energy_gap`, `distribution_fidelity`, `bitstring_overlap`, routing cost degradation, hop counts, and feasible shot rates side-by-side.
 
 To sample the optimized circuit on real IBM Quantum QPUs (or test offline with `--mock-hardware`):
@@ -162,9 +160,6 @@ set IBM_QUANTUM_TOKEN=YOUR_IBM_TOKEN
 python run_ibm.py --scenario failure
 ```
 
-To run dual-stage execution on qBraid cloud QPUs or simulators:
-```bash
-python run_qbraid.py --scenario normal --flows 3 --k 3 --device qbraid:qbraid:sim:qir-sv --api-key YOUR_QBRAID_KEY --save-csv results/qbraid_dual_stage.csv
 ```
 
 ---
@@ -176,7 +171,6 @@ quantumflow/
 ├── app.py                          # Unified Streamlit Analytical Dashboard with IBM Cloud Expander
 ├── run_benchmark.py                # CLI benchmark runner with multi-seed argument parsing
 ├── run_ibm.py                      # CLI runner for IBM Quantum Runtime (SamplerV2)
-├── run_qbraid.py                   # CLI runner for qBraid cloud QPUs & simulators
 ├── scaling_sweep.py                # Problem scaling sweep tool (qubit count vs depth)
 ├── QuantumFlow_Demo.ipynb          # Step-by-step interactive Jupyter / Colab demo notebook
 ├── launch_dashboard.bat            # Windows dashboard launcher (with dependency check)
@@ -195,7 +189,7 @@ quantumflow/
 │   ├── network_model.py            # Core engine: NetworkTopology class, 5 presets, telemetry links
 │   ├── qubo.py                     # Public facade: concise matrix QUBO builder & decoder
 │   ├── qubo_builder.py             # Core engine: modular QUBOBuilder class, parameter sweeps
-│   ├── qaoa.py                     # Public facade: functional QAOA, NISQ noise, IBM/qBraid runners
+│   ├── qaoa.py                     # Public facade: functional QAOA, NISQ noise, IBM Quantum Runtime runner
 │   ├── qaoa_solver.py              # Class wrapper preserving legacy QAOASolver API
 │   ├── qaoa_backends/              # Pluggable modular QAOA backends
 │   │   ├── __init__.py             # Backend selector factory (get_qaoa_backend)
@@ -262,3 +256,55 @@ In compliance with quantum computing benchmarking ethics:
 
 ---
 *CIT – IBM Qiskit Fall Fest 2026 Submission | QuantumFlow Research Engineering Team*
+
+
+## 🚀 Run on a REAL IBM Quantum Computer
+
+
+### 1. Install dependencies
+
+Use a supported Python environment (Python 3.11 or 3.12 is recommended for a smooth Qiskit setup):
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 2. Create an IBM Quantum API key
+
+Open the [IBM Quantum Platform](https://quantum.cloud.ibm.com/), sign in, and create an API key. If your account uses a service instance, copy its CRN as well.
+
+### 3. Set credentials in PowerShell
+
+```powershell
+$env:IBM_QUANTUM_API_KEY = "PASTE_YOUR_API_KEY"
+$env:IBM_QUANTUM_INSTANCE = "PASTE_YOUR_INSTANCE_CRN"
+```
+
+The API key is read from the environment and is never printed or written to source files. `.env` is ignored by Git. Do not commit credentials.
+
+### 4. List available real IBM QPUs
+
+```powershell
+python run_ibm.py --list-backends
+```
+
+### 5. Submit QuantumFlow to IBM Quantum
+
+Start with a small experiment because the number of qubits is `flows × candidate paths`:
+
+```powershell
+python run_ibm.py --scenario normal --flows 2 --k 2 --reps 1 --shots 1024
+```
+
+To select a particular real backend:
+
+```powershell
+python run_ibm.py --scenario normal --flows 2 --k 2 --reps 1 --shots 1024 --backend BACKEND_NAME
+```
+
+The script first optimizes QAOA parameters on a local Statevector simulator. It then binds those parameters, transpiles the circuit for the selected IBM backend, submits it with `SamplerV2`, waits for the job result, and prints the IBM job ID, backend, counts and decoded routing plan.
+
+**Important:** A successful submission and returned IBM job ID confirm that the circuit ran through IBM Quantum. They do not establish quantum advantage. Backend availability, account access, queue time and usage limits depend on the IBM account.

@@ -27,7 +27,6 @@ class ExecutionMode:
     LOCAL_SHOTS = "local_shots"
     NOISY_EMULATOR = "noisy_emulator"
     IBM_HARDWARE = "ibm_hardware"
-    QBRAID_CLOUD = "qbraid_cloud"
     DUAL_STAGE = "dual_stage"
 
 
@@ -183,12 +182,13 @@ class QuantumExecutionManager:
             "is_hardware_transpiled": True
         }
 
-    def connect_ibm_runtime(self, channel: str = "ibm_quantum", instance: Optional[str] = None) -> bool:
+    def connect_ibm_runtime(self, channel: str = "ibm_quantum_platform", instance: Optional[str] = None) -> bool:
         """
         Connect to IBM Quantum Runtime service using external environment credentials.
         Never embeds API tokens in source code.
         """
-        token = os.environ.get("IBMQ_API_TOKEN") or os.environ.get("QISKIT_IBM_TOKEN")
+        token = (os.environ.get("IBM_QUANTUM_API_KEY") or os.environ.get("IBM_QUANTUM_TOKEN")
+                 or os.environ.get("QISKIT_IBM_TOKEN") or os.environ.get("IBMQ_API_TOKEN"))
         if not token:
             return False
 
@@ -216,9 +216,6 @@ class QuantumExecutionManager:
         ibm_channel: Optional[str] = None,
         ibm_instance: Optional[str] = None,
         ibm_backend_name: Optional[str] = None,
-        qbraid_api_key: Optional[str] = None,
-        qbraid_device_id: Optional[str] = None,
-        qbraid_device: Optional[Any] = None,
         noise_rate: float = 0.03,
         save_params_path: Optional[str] = None,
     ) -> DualStageResult:
@@ -234,7 +231,6 @@ class QuantumExecutionManager:
             build_bound_circuit,
             run_qaoa,
             run_qaoa_ibm,
-            run_qaoa_qbraid,
         )
         from quantumflow.evaluator import compare_simulator_vs_hardware
 
@@ -264,24 +260,7 @@ class QuantumExecutionManager:
 
         # Phase 2: Hardware / QPU Execution (inference-only parameter transfer, optimizer bypassed)
         resolved_backend_label = self.backend_name or "GenericBackendV2"
-        if qbraid_device is not None or qbraid_device_id is not None or (
-            isinstance(target_exec, str) and "qbraid" in target_exec.lower()
-        ):
-            dev_id = qbraid_device_id or (
-                target_exec if isinstance(target_exec, str) and ":" in target_exec else "qbraid:qbraid:sim:qir-sv"
-            )
-            hw_res = run_qaoa_qbraid(
-                qubo,
-                reps=reps,
-                seed=seed,
-                shots=shots,
-                api_key=qbraid_api_key,
-                device_id=dev_id,
-                device=qbraid_device,
-                optimal_theta=trained_params["optimal_theta"],
-            )
-            resolved_backend_label = str(hw_res.get("device_id", dev_id))
-        elif (
+        if (
             (target_exec is not None and not isinstance(target_exec, str))
             or ibm_backend_name is not None
             or ibm_token is not None

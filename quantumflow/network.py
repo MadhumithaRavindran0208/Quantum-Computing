@@ -3,7 +3,7 @@ Public Facade (Stage 1 Classical): Topology, Flows, Failure Injection, and Candi
 CIT – IBM Qiskit Fall Fest 2026
 
 Delegates directly to the unified core engines (`network_model`, `traffic_generator`,
-and `candidate_paths`) so all entrypoints (`run_ibm.py`, `run_qbraid.py`,
+and `candidate_paths`) so all entrypoints (`run_ibm.py`,
 `QuantumFlow_Demo.ipynb`, `run_benchmark.py`, and `app.py`) share identical seeded behavior.
 """
 

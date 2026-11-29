@@ -1,7 +1,7 @@
 import numpy as np, pytest
 from quantumflow.network import build_scenario, candidate_paths, path_edges
 from quantumflow.qubo import build_qubo, energies, decode, MAX_QUBITS
-from quantumflow.qaoa import to_ising, run_qaoa, run_qaoa_ibm, run_qaoa_qbraid
+from quantumflow.qaoa import to_ising, run_qaoa, run_qaoa_ibm
 from quantumflow.baselines import dijkstra, greedy, milp_solver
 from quantumflow.metrics import evaluate
 
@@ -50,28 +50,5 @@ def test_qaoa_ibm_with_mock_backend():
     backend = GenericBackendV2(num_qubits=len(q.Q), seed=0)
     r = run_qaoa_ibm(q, reps=1, seed=0, maxiter=20, restarts=1, shots=256, backend=backend)
     assert r["job_id"]
-    assert r["probs"].sum() == pytest.approx(1.0)
-    assert r["paths"] is not None
-
-def test_qaoa_qbraid_with_mock_device():
-    from qiskit.primitives import StatevectorSampler
-    _, _, q = setup(nf=2, k=2)
-
-    class MockJob:
-        id = "qbraid-mock-job-1"
-        def __init__(self, counts):
-            self._counts = counts
-        def result(self):
-            counts = self._counts
-            return type("Res", (), {"data": type("Data", (), {"get_counts": staticmethod(lambda: counts)})()})()
-
-    class MockDevice:
-        id = "qbraid:mock:device"
-        def run(self, qc, shots=256):
-            res = StatevectorSampler().run([qc], shots=shots).result()[0]
-            return MockJob(res.join_data().get_counts())
-
-    r = run_qaoa_qbraid(q, reps=1, seed=0, maxiter=20, restarts=1, shots=256, device=MockDevice())
-    assert r["job_id"] == "qbraid-mock-job-1"
     assert r["probs"].sum() == pytest.approx(1.0)
     assert r["paths"] is not None

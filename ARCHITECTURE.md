@@ -20,7 +20,7 @@ The unified **QuantumFlow** platform merges two distinct codebases into a single
    - Multi-start COBYLA optimization with randomized restarts.
    - Exact Brute-Force QUBO ground-state solver.
    - Multi-seed benchmark suite saving to CSV (`benchmark.csv`, `summary.csv`, `scaling.csv`).
-   - Real IBM Quantum hardware (`run_ibm.py`) and qBraid cloud (`run_qbraid.py`) runners.
+   - Real IBM Quantum hardware (`run_ibm.py`) through IBM Quantum Runtime (`run_ibm.py`) runners.
    - Interactive Jupyter evaluation notebook (`QuantumFlow_Demo.ipynb`).
 
 3. **Advanced Telemetry & NISQ Robustness (Inspired by `hybrid-qaoa-spacecraft`):**
@@ -39,11 +39,10 @@ QuantumFlow Platform
 ├── TIER 1: Public Facades & Quick Entrypoints (Lightweight, Functional API)
 │   ├── network.py            <-- High-level topology, flow, candidate path, & scenario builder
 │   ├── qubo.py               <-- Concise QUBO matrix compiler, energies, & decoder
-│   ├── qaoa.py               <-- High-level QAOA runner, NISQ noise emulator, IBM & qBraid runners
+│   ├── qaoa.py               <-- High-level QAOA runner, NISQ noise emulator, IBM Quantum Runtime runner
 │   ├── metrics.py            <-- Functional routing plan evaluator
 │   ├── run_benchmark.py      <-- CLI benchmark suite tool (arguments, multi-seed CSV generator)
 │   ├── run_ibm.py            <-- CLI runner for IBM Quantum Runtime hardware (SamplerV2)
-│   ├── run_qbraid.py         <-- CLI runner for qBraid cloud QPUs & simulators
 │   └── QuantumFlow_Demo.ipynb<-- Interactive step-by-step evaluation notebook
 │
 └── TIER 2: Deep Core Implementation Engines (Extensible, Object-Oriented Framework)
@@ -67,7 +66,6 @@ QuantumFlow Platform
 | :--- | :--- | :--- |
 | `network.py` (2.5 KB) | `network_model.py` (11.5 KB) | `network.py` provides the functional API (`make_topology`, `make_flows`, `candidate_paths`, `build_scenario`) consumed by notebooks and hardware runners. `network_model.py` contains the complete `NetworkTopology` class, supporting 5 network presets (NSFNet, Diamond, Ring, Grid, Mesh), dynamic edge severing/restoration, and telemetry link qualities. |
 | `qubo.py` (2.8 KB) | `qubo_builder.py` (11.7 KB) | `qubo.py` provides the concise matrix formulation ($Q$, const, energies, decode) for quick scripting. `qubo_builder.py` provides the comprehensive `QUBOBuilder` class with parameter sensitivity sweeps ($\lambda_1, \lambda_2, \mu$) and path-edge incidence indexing. |
-| `qaoa.py` (6.9 KB) | `qaoa_solver.py` & `qaoa_backends/` | `qaoa.py` provides direct functional execution (`run_qaoa`, `run_qaoa_ibm`, `run_qaoa_qbraid`, noise emulation). `qaoa_backends/` implements the pluggable backend hierarchy (`BaseQAOABackend`, `CustomQAOABackend` with explicit gate decomposition, `QiskitAnsatzBackend` with transpiled `QAOAAnsatz`). |
 | `metrics.py` (1.2 KB) | `evaluator.py` (5.7 KB) | `metrics.py` scores routing plans using the standard physical delay function $l_e \cdot (1 + U_e/C_e)$. `evaluator.py` wraps this into an object-oriented `RoutingEvaluator` with structured `SolutionMetrics`. |
 | `run_benchmark.py` (5.2 KB) | `quantumflow/benchmark.py` (4.1 KB) | `run_benchmark.py` is the top-level CLI executable parsing command-line flags (`--scenario`, `--seeds`, `--flows`, `--k`, `--reps`) and writing CSV outputs to `results/`. `quantumflow/benchmark.py` is the internal testing harness containing the core `run_instance()` evaluation function across all 5 solvers. |
 
@@ -102,7 +100,7 @@ flowchart TD
     subgraph S4["4. Pluggable QAOA Optimization (qaoa_backends/ & qaoa.py)"]
         BackendA["Backend A: Custom Parameterized QAOA\n(RZ/RZZ/RX gates, COBYLA/SLSQP/Nelder-Mead)"]
         BackendB["Backend B: Qiskit QAOAAnsatz\n(Transpilation, Basis Gates, Multi-Start Restarts)"]
-        BackendC["Backend C: Cloud Hardware & Simulators\n(IBM Quantum SamplerV2 & qBraid Cloud QPUs)"]
+        BackendC["Backend C: Cloud Hardware & Simulators\n(IBM Quantum Runtime SamplerV2)"]
         Ising --> BackendA
         Ising --> BackendB
         Ising --> BackendC
@@ -150,5 +148,5 @@ Inspired by space and satellite quantum optimization research:
 
 #### 4.4 Cloud Hardware Execution Ready
 - Direct support for real IBM Quantum hardware (`run_ibm.py`) using `qiskit-ibm-runtime` and `SamplerV2`.
-- Direct support for qBraid cloud QPUs and simulators (`run_qbraid.py`).
+- Direct support for IBM Quantum Platform QPUs via Qiskit Runtime (`run_ibm.py`).
 - Interactive dashboard UI incorporates an IBM Quantum submission expander displaying Job ID, ISA Depth, Valid-sample fraction, and Ground-state probability.

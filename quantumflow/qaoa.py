@@ -8,7 +8,6 @@ Supports:
   1. Noiseless exact statevector simulation.
   2. Depolarizing noise channel emulation & approximation ratio analysis (NISQ constraints).
   3. Real IBM Quantum hardware sampling via SamplerV2 (qiskit-ibm-runtime).
-  4. qBraid cloud device execution (QPU / cloud simulator).
 """
 import json
 import os
@@ -310,15 +309,24 @@ def run_qaoa_ibm(q, reps=2, seed=0, maxiter=150, restarts=3, shots=2048,
     t0 = time.perf_counter()
     if backend is None:
         from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
-        raw_tok = token or os.environ.get("IBM_QUANTUM_TOKEN") or os.environ.get("QISKIT_IBM_TOKEN") or ""
+        raw_tok = (token or os.environ.get("IBM_QUANTUM_API_KEY") or os.environ.get("IBM_QUANTUM_TOKEN") or os.environ.get("QISKIT_IBM_TOKEN") or "")
         tok = raw_tok.strip() or None
         raw_inst = instance or os.environ.get("IBM_QUANTUM_INSTANCE") or ""
         inst = raw_inst.strip() or None
-        resolved_channel = channel or ("ibm_quantum_platform" if tok else None)
+        resolved_channel = channel or "ibm_quantum_platform"
         svc_kw = {k: v for k, v in [("channel", resolved_channel), ("token", tok), ("instance", inst)] if v}
+        if not tok:
+            raise ValueError(
+                "IBM Quantum API key not found. Set IBM_QUANTUM_API_KEY, "
+                "IBM_QUANTUM_TOKEN, QISKIT_IBM_TOKEN, or pass token explicitly."
+            )
         service = QiskitRuntimeService(**svc_kw)
         backend = (service.backend(backend_name.strip()) if backend_name and backend_name.strip()
                    else service.least_busy(operational=True, simulator=False, min_num_qubits=n))
+        if getattr(backend, "num_qubits", n) < n:
+            raise ValueError(f"IBM backend {backend.name} does not have enough qubits ({n} required).")
+        if getattr(getattr(backend, "configuration", lambda: None)(), "simulator", False):
+            raise ValueError(f"Backend {backend.name} is a simulator, not a real IBM QPU.")
         sampler = SamplerV2(mode=backend)
     else:
         try:
@@ -362,62 +370,4 @@ def run_qaoa_ibm(q, reps=2, seed=0, maxiter=150, restarts=3, shots=2048,
         history=sim["history"], nfev=sim["nfev"], n_qubits=n, depth=isa_qc.depth(),
         reps=resolved_reps, time_s=t_qpu, backend_name=backend.name, job_id=job.job_id(),
         counts=counts, **dec
-    )
-
-
-def run_qaoa_qbraid(q, reps=2, seed=0, maxiter=150, restarts=3, shots=1000,
-                    api_key=None, device_id="qbraid:qbraid:sim:qir-sv",
-                    sim_result=None, device=None,
-                    optimal_theta=None, optimal_gamma=None, optimal_beta=None):
-    """Bind trained QAOA parameters (optimising locally only if absent) and sample on a qBraid device."""
-    sim = _normalize_sim_result(
-        q, sim_result, reps, seed, maxiter, restarts, shots,
-        optimal_theta=optimal_theta, optimal_gamma=optimal_gamma, optimal_beta=optimal_beta,
-    )
-    resolved_reps = int(sim.get("reps", len(sim["theta"]) // 2 if len(sim["theta"]) >= 2 else reps))
-    n, E = len(q.Q), sim["E"]
-
-    t0 = time.perf_counter()
-    if device is None:
-        from qbraid.runtime import QbraidProvider
-        key = api_key or os.environ.get("QBRAID_API_KEY") or None
-        provider = QbraidProvider(api_key=key) if key else QbraidProvider()
-        device = provider.get_device(device_id)
-
-    max_shots = getattr(getattr(device, "profile", None), "max_shots", None)
-    if max_shots is None and isinstance(getattr(device, "profile", None), dict):
-        max_shots = device.profile.get("max_shots")
-    if max_shots:
-        shots = min(shots, int(max_shots))
-
-    qc = build_bound_circuit(
-        q,
-        reps=resolved_reps,
-        optimal_theta=sim["theta"],
-        measure=True,
-        backend=None,
-        optimization_level=1,
-    )
-
-    job = device.run(qc, shots=shots)
-    counts = job.result().data.get_counts()
-    t_qpu = time.perf_counter() - t0
-
-    p = np.zeros(2 ** n, dtype=float)
-    for bitstr, cnt in counts.items():
-        p[int(bitstr.replace(" ", ""), 2)] += cnt
-    total = p.sum()
-    if total > 0:
-        p /= total
-
-    samples = [int(bitstr.replace(" ", ""), 2) for bitstr in counts]
-    dec = _decode_samples(q, E, p, samples)
-    return dict(
-        probs=p, E=E, expectation=float(p @ E), theta=sim["theta"],
-        optimal_theta=[float(x) for x in sim["theta"]],
-        optimal_gamma=[float(x) for x in sim["theta"][resolved_reps:]],
-        optimal_beta=[float(x) for x in sim["theta"][:resolved_reps]],
-        history=sim["history"], nfev=sim["nfev"], n_qubits=n, depth=qc.depth(),
-        reps=resolved_reps, time_s=t_qpu, device_id=getattr(device, "id", device_id),
-        job_id=job.id, counts=counts, **dec
     )
